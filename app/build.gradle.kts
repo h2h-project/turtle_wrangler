@@ -16,8 +16,11 @@ android {
         applicationId = "org.hopeturtles.wrangler"
         minSdk = 31      // Android 12: BLUETOOTH_SCAN/CONNECT permission model only
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.2.7"
+        versionCode = 10
+        versionName = "0.3.0"
+        // AppAuth's redirect receiver: the Buwana login comes back on
+        // org.hopeturtles.wrangler://oauth2redirect (see Server.kt).
+        manifestPlaceholders["appAuthRedirectScheme"] = "org.hopeturtles.wrangler"
     }
 
     buildTypes {
@@ -47,7 +50,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.maplibre.android)
+    implementation(libs.appauth)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
+    testImplementation(libs.json)
 }

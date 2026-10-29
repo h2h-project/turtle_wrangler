@@ -1,6 +1,17 @@
 package org.hopeturtles.wrangler.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import org.hopeturtles.wrangler.ble.StampOk
+import org.hopeturtles.wrangler.ui.theme.Brand
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +27,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,7 +69,7 @@ fun GpsTab(
     notice: Notice?,
     log: List<StampEntry>,
     run: RunCommand,
-    onStamp: () -> Unit,
+    onStamp: (onDone: (StampOk?) -> Unit) -> Unit,
     onSetClock: () -> Unit,
 ) {
     var ask by remember { mutableStateOf<GpsAsk?>(null) }
@@ -123,7 +133,8 @@ fun GpsTab(
 
 @Composable
 private fun StampCard(
-    tel: TurtleTelemetry, enabled: Boolean, onStamp: () -> Unit, onToManual: () -> Unit, onSetClock: () -> Unit,
+    tel: TurtleTelemetry, enabled: Boolean, onStamp: (onDone: (StampOk?) -> Unit) -> Unit,
+    onToManual: () -> Unit, onSetClock: () -> Unit,
 ) {
     val p = tel.position
     val st = tel.status
@@ -150,16 +161,7 @@ private fun StampCard(
         when {
             st == null -> Muted("Waiting for the turtle's status…")
             st.telemetryMode == TelemetryMode.MANUAL -> {
-                Button(
-                    onClick = onStamp, enabled = enabled,
-                    modifier = Modifier.fillMaxWidth().height(72.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Wrangler.Primary, contentColor = Color.White,
-                        disabledContainerColor = Wrangler.Light, disabledContentColor = Wrangler.Ink,
-                    ),
-                ) {
-                    Text("Stamp position", fontWeight = FontWeight.Bold, fontSize = 22.sp)
-                }
+                StampButton(enabled, onStamp)
                 Spacer(Modifier.height(6.dp))
                 Muted(when {
                     !st.gpsEnabled -> "GPS is off — stamps record sensor values and time only."
@@ -174,6 +176,69 @@ private fun StampCard(
                 GreenOutlineButton("Switch to manual to take stamps", onToManual, enabled = enabled)
             }
         }
+    }
+}
+
+private enum class StampPhase { IDLE, LOGGING, LOGGED, LOGGED_NO_FIX }
+
+/**
+ * The big Stamp button: flashes pink on the tap and spins while the turtle
+ * records, then shows a check mark once the turtle confirms the stamp
+ * (OK from GPS_STAMP), and goes back to "Stamp position". A refused stamp
+ * goes straight back; the notice says why.
+ */
+@Composable
+private fun StampButton(enabled: Boolean, onStamp: (onDone: (StampOk?) -> Unit) -> Unit) {
+    var phase by remember { mutableStateOf(StampPhase.IDLE) }
+    LaunchedEffect(phase) {
+        if (phase == StampPhase.LOGGED || phase == StampPhase.LOGGED_NO_FIX) {
+            delay(2500)
+            phase = StampPhase.IDLE
+        }
+    }
+    val idle = phase == StampPhase.IDLE
+    // Pink is the same in both themes, so the text on it is the fixed dark green.
+    val container by animateColorAsState(
+        if (phase == StampPhase.LOGGING) Wrangler.Pink else Wrangler.Primary, tween(120), label = "stamp")
+    val content = if (phase == StampPhase.LOGGING) Brand.Dark else Color.White
+    Button(
+        onClick = {
+            phase = StampPhase.LOGGING
+            onStamp { ok ->
+                phase = when {
+                    ok == null -> StampPhase.IDLE
+                    ok.hasPosition -> StampPhase.LOGGED
+                    else -> StampPhase.LOGGED_NO_FIX
+                }
+            }
+        },
+        // While it spins or shows the check it's disabled but keeps its colour.
+        enabled = enabled && idle,
+        modifier = Modifier.fillMaxWidth().height(72.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = container, contentColor = content,
+            disabledContainerColor = if (idle) Wrangler.Light else container,
+            disabledContentColor = if (idle) Wrangler.Ink else content,
+        ),
+    ) {
+        val label = when (phase) {
+            StampPhase.IDLE -> "Stamp position"
+            StampPhase.LOGGING -> "Logging position…"
+            StampPhase.LOGGED -> "Position Logged"
+            StampPhase.LOGGED_NO_FIX -> "Logged — no position"
+        }
+        when (phase) {
+            StampPhase.LOGGING -> {
+                CircularProgressIndicator(Modifier.size(26.dp), color = content, strokeWidth = 3.dp)
+                Spacer(Modifier.width(12.dp))
+            }
+            StampPhase.LOGGED, StampPhase.LOGGED_NO_FIX -> {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(30.dp))
+                Spacer(Modifier.width(10.dp))
+            }
+            StampPhase.IDLE -> {}
+        }
+        Text(label, fontWeight = FontWeight.Bold, fontSize = 22.sp)
     }
 }
 
@@ -333,7 +398,7 @@ private fun GpsModuleCard(st: Status?, enabled: Boolean, onGps: (Boolean) -> Uni
             }
             Switch(
                 checked = st.gpsEnabled, onCheckedChange = onGps, enabled = enabled,
-                colors = SwitchDefaults.colors(checkedTrackColor = Wrangler.Primary),
+                colors = wranglerSwitchColors(),
             )
         }
     }

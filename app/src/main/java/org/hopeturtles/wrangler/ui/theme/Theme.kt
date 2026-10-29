@@ -39,6 +39,8 @@ class WranglerPalette(
     val cardBorder: Color,
     val settingsBackground: Color,
     val settingsCard: Color,
+    val switchTrack: Color,
+    val switchThumb: Color,
 )
 
 /** Fixed brand colours, the same in both themes: the map (its tiles are
@@ -51,6 +53,8 @@ object Brand {
     val TextMuted = Color(0xFF6B7280)
     /** The site's standout call-to-action colour (main.css, commission rollover). */
     val Fuchsia = Color(0xFFFF00FF)
+    /** Dark grey of the connecting drawer (white on it), in both themes. */
+    val Charcoal = Color(0xFF2E3236)
 }
 
 val LightPalette = WranglerPalette(
@@ -72,6 +76,8 @@ val LightPalette = WranglerPalette(
     settingsBackground = Brand.Primary,       // the main green, as the top bar
     // Primary at 10%, mixed with white.
     settingsCard = Color(0xFFE6F2E8),
+    switchTrack = Color(0xFF808080),          // 50% grey: Material's pale track was too faint
+    switchThumb = Color.White,
 )
 
 /** The site's dark neutrals with a deep green for the chrome (splash, top
@@ -94,6 +100,8 @@ val DarkPalette = WranglerPalette(
     cardBorder = Color(0xFF1E5234),           // rgba(35,176,83,.35) on the surface
     settingsBackground = Color(0xFF006900),   // the main green, as the top bar
     settingsCard = Color(0xFF18261C),
+    switchTrack = Color(0xFF36343B),          // Material's dark surfaceContainerHighest
+    switchThumb = Color(0xFF1E5234),          // = cardBorder, Material's outline here
 )
 
 val LocalWranglerPalette = staticCompositionLocalOf { LightPalette }
@@ -124,6 +132,9 @@ object Wrangler {
     val CardBorder: Color @Composable @ReadOnlyComposable get() = LocalWranglerPalette.current.cardBorder
     val SettingsBackground: Color @Composable @ReadOnlyComposable get() = LocalWranglerPalette.current.settingsBackground
     val SettingsCard: Color @Composable @ReadOnlyComposable get() = LocalWranglerPalette.current.settingsCard
+    /** A switch when off: its track (and border) and thumb. */
+    val SwitchTrack: Color @Composable @ReadOnlyComposable get() = LocalWranglerPalette.current.switchTrack
+    val SwitchThumb: Color @Composable @ReadOnlyComposable get() = LocalWranglerPalette.current.switchThumb
 }
 
 private fun scheme(p: WranglerPalette, dark: Boolean) = (if (dark) darkColorScheme() else lightColorScheme()).copy(

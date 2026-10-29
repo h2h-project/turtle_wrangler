@@ -56,7 +56,7 @@ fun Modifier.verticalSwipe(onDown: () -> Unit, onUp: () -> Unit): Modifier = poi
  * The short white line on the top bar's bottom edge: swipe down on the bar
  * (or tap the line, or the turtle) for the helm (the sections drawer). It overlays the bar
  * rather than adding height. Hidden while [visible] is false (the
- * connecting drawer is down).
+ * connecting drawer is showing).
  */
 @Composable
 fun HelmHandle(open: Boolean, visible: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {

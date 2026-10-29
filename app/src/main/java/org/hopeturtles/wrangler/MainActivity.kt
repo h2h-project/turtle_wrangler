@@ -4,6 +4,7 @@ import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,6 +38,7 @@ import org.hopeturtles.wrangler.ui.BottleGraphScreen
 import org.hopeturtles.wrangler.ui.JourneyReviewScreen
 import org.hopeturtles.wrangler.ui.LiveMapScreen
 import org.hopeturtles.wrangler.ui.MapPickerScreen
+import org.hopeturtles.wrangler.ui.PowerTestUi
 import org.hopeturtles.wrangler.ui.RunCommand
 import org.hopeturtles.wrangler.ui.Format
 import org.hopeturtles.wrangler.ui.Tab
@@ -47,7 +49,10 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import org.hopeturtles.wrangler.ui.Muted
+import org.hopeturtles.wrangler.ui.MyTurtlesScreen
 import org.hopeturtles.wrangler.ui.ScanScreen
+import org.hopeturtles.wrangler.ui.ShoreLoginDialog
+import org.hopeturtles.wrangler.ui.ShoreTurtleScreen
 import org.hopeturtles.wrangler.ui.SplashScreen
 import org.hopeturtles.wrangler.ui.WCard
 import org.hopeturtles.wrangler.ui.WranglerTopBar
@@ -83,7 +88,7 @@ class MainActivity : ComponentActivity() {
                 var splash by rememberSaveable { mutableStateOf(true) }
                 Box(Modifier.fillMaxSize()) {
                     App(vm)
-                    if (splash) SplashScreen { splash = false }
+                    if (splash) SplashScreen(onDone = { splash = false })
                 }
             }
         }
@@ -101,6 +106,16 @@ private fun App(vm: WranglerViewModel) {
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { hasPermission = granted() }
+
+    // LinkService's "Linked to …" notification. Asked once Bluetooth is
+    // allowed; a no doesn't block anything (the service runs regardless).
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(hasPermission) {
+        if (hasPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     var btOn by remember { mutableStateOf(vm.scanner.bluetoothOn) }
     val enableLauncher = rememberLauncherForActivityResult(
@@ -143,9 +158,41 @@ private fun Main(vm: WranglerViewModel) {
             showSettings = false            // a new turtle opens on its tabs, not on Settings
             vm.startScan()
         }
-        ScanScreen(
-            found, scanning, noTurtles, lastSeen,
-            onScan = vm::startScan, onCancel = vm::stopScan, onPick = vm::connect,
+        // Shore data (app plan Phase 8): My turtles and one turtle's last report.
+        val session by vm.shoreSession.collectAsStateWithLifecycle()
+        val shoreList by vm.shoreList.collectAsStateWithLifecycle()
+        val shoreView by vm.shoreView.collectAsStateWithLifecycle()
+        val shoreNotice by vm.shoreNotice.collectAsStateWithLifecycle()
+        val shoreBusy by vm.shoreBusy.collectAsStateWithLifecycle()
+        var myTurtles by rememberSaveable { mutableStateOf(false) }
+        var askLogin by rememberSaveable { mutableStateOf(false) }
+        val login = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            vm.shoreLoginResult(it.data)
+        }
+        // Logged in from the dialog: straight on to My turtles.
+        LaunchedEffect(session) {
+            if (session != null && askLogin) { askLogin = false; myTurtles = true }
+        }
+        val s = session
+        val v = shoreView
+        when {
+            s != null && v != null -> ShoreTurtleScreen(v, shoreNotice, vm::refreshShoreTurtle, vm::closeShoreTurtle)
+            s != null && myTurtles -> MyTurtlesScreen(
+                s, shoreList, shoreNotice, onOpen = vm::openShoreTurtle, onRefresh = vm::refreshShoreList,
+                onLogout = { vm.shoreLogout(); myTurtles = false }, onBack = { myTurtles = false },
+            )
+            else -> ScanScreen(
+                found, scanning, noTurtles, lastSeen,
+                onScan = vm::startScan, onCancel = vm::stopScan, onPick = vm::connect,
+                onServer = {
+                    if (s != null) { myTurtles = true; vm.refreshShoreList() } else askLogin = true
+                },
+            )
+        }
+        if (askLogin && session == null) ShoreLoginDialog(
+            shoreNotice, shoreBusy,
+            onLogin = { vm.shoreLoginIntent()?.let(login::launch) },
+            onDismiss = { askLogin = false },
         )
     } else {
         val state by current.state.collectAsStateWithLifecycle()
@@ -161,6 +208,8 @@ private fun Main(vm: WranglerViewModel) {
             now - tel.lastUpdateMs < Format.LIVE_STALE_MS
         val env by vm.envHistory.collectAsStateWithLifecycle()
         val stampLog by vm.stampLog.collectAsStateWithLifecycle()
+        val powerTest by vm.powerTest.collectAsStateWithLifecycle()
+        val powerTestUntil by vm.powerTestUntil.collectAsStateWithLifecycle()
         var showBattery by rememberSaveable { mutableStateOf(false) }
         var showBottle by rememberSaveable { mutableStateOf(false) }
         var showMap by rememberSaveable { mutableStateOf(false) }
@@ -220,6 +269,8 @@ private fun Main(vm: WranglerViewModel) {
             onStamp = vm::stamp,
             onSetClock = vm::setTurtleClock,
             onSecureMode = vm::setSecureMode,
+            powerTest = PowerTestUi(powerTest, powerTestUntil, onRun = vm::runPowerTest,
+                onRead = { vm.readPowerTest() }),
             onPair = vm::pair,
             onDisconnect = vm::disconnect,
             onForget = vm::forgetTurtle,

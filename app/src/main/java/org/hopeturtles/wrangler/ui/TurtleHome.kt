@@ -23,6 +23,8 @@ import androidx.compose.ui.zIndex
 import org.hopeturtles.wrangler.BattSample
 import org.hopeturtles.wrangler.EnvSample
 import org.hopeturtles.wrangler.Notice
+import org.hopeturtles.wrangler.ble.StampOk
+import org.hopeturtles.wrangler.ble.CommandResult
 import org.hopeturtles.wrangler.ble.Handshake
 import org.hopeturtles.wrangler.ble.LatLon
 import org.hopeturtles.wrangler.ble.LinkState
@@ -61,15 +63,16 @@ fun TurtleHome(
     trail: List<LatLon>,
     journeys: List<JourneyRecord>,
     onOpenMap: () -> Unit,
-    onStartJourney: () -> Unit,
+    onStartJourney: (onDone: (CommandResult) -> Unit) -> Unit,
     onEndJourney: () -> Unit,
     onReviewJourney: (Long) -> Unit,
     journeySetup: Boolean,
     onJourneySetup: (Boolean) -> Unit,
     stampLog: List<StampEntry>,
-    onStamp: () -> Unit,
+    onStamp: (onDone: (StampOk?) -> Unit) -> Unit,
     onSetClock: () -> Unit,
     onSecureMode: (Boolean) -> Unit,
+    powerTest: PowerTestUi,
     onPair: () -> Unit,
     onDisconnect: () -> Unit,
     onForget: () -> Boolean,
@@ -85,12 +88,13 @@ fun TurtleHome(
     // The turtle logo's colour says connected. Setup progress lives in the
     // connecting drawer, not here; text only for read-only and disconnected.
     val (statusText, ok) = when (state) {
-        is LinkState.Connecting, is LinkState.Preparing, is LinkState.Reconnecting -> null to false
+        is LinkState.Connecting, is LinkState.Preparing, is LinkState.Reconnecting,
+        is LinkState.Waiting -> null to false
         is LinkState.Ready -> (if (state.readOnly) "Read-only" else null) to true
         is LinkState.Disconnected -> "Disconnected" to false
     }
     val connecting = rememberConnectingDrawer(state, handshake)
-    // No helm while the connecting drawer is down (or going up).
+    // No helm while the connecting drawer is showing (or sliding away).
     val canOpenHelm = !connecting.currentState && !connecting.targetState
     LaunchedEffect(canOpenHelm) { if (!canOpenHelm) helmOpen = false }
     Scaffold(
@@ -141,12 +145,13 @@ fun TurtleHome(
                 )
                 Tab.DIAGNOSTICS -> DiagnosticsTab(
                     state, tel, bondState, notice, busy, run = run, say = say,
-                    onPair = onPair, onSetClock = onSetClock, onSecureMode = onSecureMode, onDisconnect = onDisconnect,
+                    onPair = onPair, onSetClock = onSetClock, onSecureMode = onSecureMode, powerTest = powerTest,
+                    onDisconnect = onDisconnect,
                 )
             }
             // Over the tabs, so they don't jump when it slides away.
             ConnectingDrawer(state, handshake, connecting, onStop = onDisconnect, onForget = onForget,
-                modifier = Modifier.zIndex(1f))
+                modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f))
             HelmDrawer(helmOpen, tab, settingsOpen,
                 onPick = { helmOpen = false; onSettings(false); onTab(it) },
                 onClose = { helmOpen = false },

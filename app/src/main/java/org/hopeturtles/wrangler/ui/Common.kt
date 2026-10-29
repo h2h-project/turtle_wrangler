@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -22,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -42,7 +42,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
@@ -98,21 +97,18 @@ fun WranglerTopBar(
     TopAppBar(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // The app icon's smiling ASCII turtle, inverted to white on the green
-                // bar: solid = connected, faded = not.
-                // The art fills the middle half of its 108-unit canvas, hence 66 dp
-                // for a turtle about 33 dp wide; the offsets trim the empty margin.
-                // Drawn 20% larger than its 66 dp slot (scale, so the bar keeps its height).
+                // The smiling ASCII turtle (resources/turtle-logo.svg), white on
+                // the green bar: solid = connected, faded = not.
                 if (connected != null) Icon(
-                    painterResource(R.drawable.ic_launcher_foreground),
+                    painterResource(R.drawable.turtle_logo),
                     contentDescription = (if (connected) "Connected" else "Not connected") +
                         if (onLogo != null) ". Home" else "",
                     tint = if (connected) Color.White else Color.White.copy(alpha = 0.45f),
-                    modifier = Modifier.size(66.dp).offset(x = (-14).dp).scale(1.2f)
-                        .then(if (onLogo != null) Modifier.clip(CircleShape).clickable(onClick = onLogo) else Modifier),
+                    modifier = Modifier.size(width = 40.dp, height = 23.dp)
+                        .then(if (onLogo != null) Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onLogo) else Modifier),
                 )
-                Row(Modifier.offset(x = if (connected != null) (-20).dp else 0.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                if (connected != null) Spacer(Modifier.width(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     if (titleEnd) {
                         Text(subtitle!!, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 17.sp,
                             maxLines = 1)
@@ -162,6 +158,15 @@ private fun LinkBullet(dot: LinkDot) {
         .semantics { contentDescription = desc })
 }
 
+/** The app's switches: green when on; a 50% grey track with a white thumb when off (light mode). */
+@Composable
+fun wranglerSwitchColors() = SwitchDefaults.colors(
+    checkedTrackColor = Wrangler.Primary,
+    uncheckedTrackColor = Wrangler.SwitchTrack,
+    uncheckedBorderColor = Wrangler.SwitchTrack,
+    uncheckedThumbColor = Wrangler.SwitchThumb,
+)
+
 /** Card colour; Settings provides its own pale green. Unspecified = the theme's surface. */
 val LocalCardColor = staticCompositionLocalOf { Color.Unspecified }
 
@@ -176,6 +181,21 @@ fun WCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
     ) {
         Column(Modifier.padding(14.dp), content = content)
     }
+}
+
+/**
+ * The green panel at the top of Dashboard and Navigate: the top bar's green,
+ * hanging from the bar edge to edge with rounded bottom corners. White on
+ * green; what sits inside it brings its own light frame (map, dial).
+ */
+@Composable
+fun TopPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth()
+            .background(Wrangler.Primary, RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+        content = content,
+    )
 }
 
 @Composable
@@ -221,6 +241,18 @@ fun PinkButton(text: String, onClick: () -> Unit, enabled: Boolean = true, modif
         border = BorderStroke(1.dp, if (enabled) Wrangler.Pink else Wrangler.CardBorder),
     ) {
         Text(text, color = if (enabled) Wrangler.PinkDark else Wrangler.TextMuted, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Solid fuchsia button: the one thing to do next (Start journey, Embark!). */
+@Composable
+fun FuchsiaButton(text: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    androidx.compose.material3.Button(
+        onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().height(48.dp),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = Wrangler.Fuchsia, contentColor = Color.White),
+    ) {
+        Text(text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     }
 }
 

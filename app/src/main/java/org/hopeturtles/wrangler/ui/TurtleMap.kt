@@ -104,6 +104,8 @@ data class MapScene(
     val arrival: LatLon? = null,
     /** Keep the whole trail in view too (a past journey's route). */
     val fitTrail: Boolean = false,
+    /** Draw the turtle marker. False when something on top marks it (the dashboard compass). */
+    val marker: Boolean = true,
 ) {
     /** What the camera keeps in view while it follows. */
     val fitPoints: List<LatLon>
@@ -273,7 +275,7 @@ private fun draw(style: Style, s: MapScene) {
         if (ps.size >= 2) FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(ps.map(::pt))))
         else none)
 
-    point("turtle", s.turtle)
+    point("turtle", s.turtle.takeIf { s.marker })
     (style.getLayer("turtle-icon") as? SymbolLayer)?.setProperties(
         iconImage(if (s.headingDeg != null) "turtle-arrow" else "turtle-dot"),
         iconRotate((s.headingDeg ?: 0.0).toFloat()),

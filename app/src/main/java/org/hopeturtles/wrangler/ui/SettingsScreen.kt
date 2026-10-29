@@ -17,7 +17,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +40,7 @@ import org.hopeturtles.wrangler.ble.LinkState
 import org.hopeturtles.wrangler.ble.Op
 import org.hopeturtles.wrangler.ble.Payloads
 import org.hopeturtles.wrangler.ble.ResultCode
+import org.hopeturtles.wrangler.ble.WIFI_WPA2_ONLY
 import org.hopeturtles.wrangler.ble.TurtleTelemetry
 import org.hopeturtles.wrangler.ui.theme.Wrangler
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -97,7 +97,7 @@ fun SettingsScreen(
                         r.code.ok && on -> say("WiFi is on and the turtle has joined ${ssid ?: "its network"}.", true)
                         r.code.ok -> say("WiFi is off.", true)
                         r.code == ResultCode.WIFI_FAILED -> say("WiFi is on, but the turtle couldn't join " +
-                            "${ssid ?: "its network"}. It keeps trying on its own schedule.", false)
+                            "${ssid ?: "its network"}. $WIFI_WPA2_ONLY It keeps trying on its own schedule.", false)
                     }
                 }
             },
@@ -113,7 +113,7 @@ fun SettingsScreen(
                             r.code.ok && wifiOn -> say("Saved, and the turtle joined $name.", true)
                             r.code.ok -> say("Saved. The turtle's WiFi is off, so it didn't try to join $name.", true)
                             r.code == ResultCode.WIFI_FAILED -> say("Saved, but the turtle couldn't join $name. " +
-                                "Check the password and that the network is in range.", false)
+                                "$WIFI_WPA2_ONLY Also check the password and that the network is in range.", false)
                             r.code == ResultCode.BAD_VALUE || r.code == ResultCode.BAD_LENGTH ->
                                 say("The turtle refused that name or password (too long?).", false)
                         }
@@ -207,7 +207,7 @@ private fun AppearanceCard() {
                 tint = if (dark) Wrangler.TextMuted else Wrangler.Primary, modifier = Modifier.size(22.dp))
             Switch(
                 checked = dark, onCheckedChange = { setDarkMode(ctx, it) },
-                colors = SwitchDefaults.colors(checkedTrackColor = Wrangler.Primary),
+                colors = wranglerSwitchColors(),
                 modifier = Modifier.padding(horizontal = 8.dp)
                     .semantics { contentDescription = "Dark mode" },
             )
@@ -234,7 +234,7 @@ private fun WifiCard(
             Switch(
                 checked = st?.wifiEnabled == true, onCheckedChange = onWifi,
                 enabled = enabled && st != null,
-                colors = SwitchDefaults.colors(checkedTrackColor = Wrangler.Primary),
+                colors = wranglerSwitchColors(),
             )
         }
         Field("Current network", when {
@@ -286,6 +286,7 @@ private fun WifiCard(
                     password = ""                 // don't keep it in the UI after sending
                 }, enabled = enabled && newSsid.isNotBlank(), modifier = Modifier.weight(1f))
             }
+            Muted(WIFI_WPA2_ONLY)
             if (st?.wifiEnabled == true) Muted("The turtle drops its current network and joins this one.")
         }
     }

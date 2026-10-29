@@ -39,7 +39,13 @@ object Op {
     const val TIME_SET = 0x44                 // added 2026-10-08: <I> unix seconds (phone clock)
     const val TIMEZONE_SET = 0x46             // added 2026-10-08: <h> minutes from UTC
     const val SECURE_MODE_SET = 0x45          // added 2026-10-08: <B> 0/1; WRONG_STATE 1 = RTC battery fault
+    const val BLE_POWER_TEST = 0x47           // turtleOS 2.6.4: <BB> block_s, rounds → OK <H> seconds, then drops the link
+    const val BLE_POWER_RESULT = 0x48         // turtleOS 2.6.4: OK <IBBBB> + rows <BHiHHHB>
 }
+
+/** Why a WiFi join fails most often: the turtle's ESP32-S3 can't do WPA3, Enterprise or 5 GHz. */
+const val WIFI_WPA2_ONLY = "The turtle's ESP32-S3 only joins 2.4 GHz networks secured with WPA2-Personal " +
+    "(not WPA3 or WPA2-Enterprise)."
 
 /** GATT contract v1 result codes, each with the one sentence the app shows. */
 enum class ResultCode(val code: Int, val message: String) {
@@ -55,7 +61,8 @@ enum class ResultCode(val code: Int, val message: String) {
     RTC_NOT_SYNCED(0x21, "The turtle's clock isn't set yet."),
     NO_HARDWARE(0x22, "The turtle is missing the hardware for that."),
     NO_TARGET(0x23, "No mission target is stored on the turtle."),
-    WIFI_FAILED(0x30, "The turtle couldn't join the WiFi network."),
+    WIFI_FAILED(0x30, "The turtle couldn't join the WiFi network. $WIFI_WPA2_ONLY " +
+        "Also check the name, the password, and that the network is in range."),
     API_FAILED(0x31, "The turtle couldn't reach hopeturtles.org."),
     NOT_STAMPED(0x32, "Nothing was recorded."),
     INTERNAL(0x7F, "Something went wrong on the turtle (see its serial log)."),
@@ -119,8 +126,13 @@ class CommandClient(private val link: TurtleConnection) {
         val frame = byteArrayOf(opcode.toByte(), mySeq.toByte()) + payload
         Log.i("CommandClient", "send op 0x%02x seq %d (%d bytes)".format(opcode, mySeq, frame.size))
         if (!link.write(TurtleUuids.COMMAND_SERVICE, TurtleUuids.COMMAND, frame)) {
-            Log.w("CommandClient", "op 0x%02x seq %d: write refused".format(opcode, mySeq))
-            return@withLock CommandResult(ResultCode.NOT_CONNECTED, ByteArray(0), -2)
+            // Still linked: the turtle didn't acknowledge the write in time (or
+            // Android is still waiting on an earlier one), not a lost connection.
+            val linked = link.state.value is LinkState.Ready
+            Log.w("CommandClient", "op 0x%02x seq %d: write refused (linked=%b)".format(opcode, mySeq, linked))
+            waitingSeq = -1
+            return@withLock if (linked) CommandResult(ResultCode.TIMEOUT, ByteArray(0), -1)
+                else CommandResult(ResultCode.NOT_CONNECTED, ByteArray(0), -2)
         }
 
         // Phase 1: a final result, or IN_PROGRESS, within 5 s.

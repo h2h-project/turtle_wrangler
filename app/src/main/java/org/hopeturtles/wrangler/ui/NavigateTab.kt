@@ -65,42 +65,47 @@ fun NavigateTab(
     journeys: List<JourneyRecord>,
     stamps: List<StampEntry>,
     onOpenMap: () -> Unit,
-    onStartJourney: () -> Unit,
+    onStartJourney: (onDone: (CommandResult) -> Unit) -> Unit,
     onEndJourney: () -> Unit,
     onReviewJourney: (Long) -> Unit,
     setupOpen: Boolean,
     onSetupOpen: (Boolean) -> Unit,
 ) {
     var ask by remember { mutableStateOf<Ask?>(null) }
+    var embark by remember { mutableStateOf<Embark?>(null) }
     val enabled = canCommand && busy == null
     val here = tel.position?.takeIf { it.hasFix }?.let { LatLon(it.lat!!, it.lon!!) }
     val journeyOpen = tel.status?.journeyActive == true
-    // A journey opened elsewhere (the turtle's own screen) closes the modal.
-    LaunchedEffect(journeyOpen) { if (journeyOpen) onSetupOpen(false) }
+    // A journey opened elsewhere (the turtle's own screen) closes the modal;
+    // one started from it stays open for "All aboard!".
+    LaunchedEffect(journeyOpen) { if (journeyOpen && embark == null) onSetupOpen(false) }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        NoticeCard(notice, busy)
-        if (!live) Muted("Not live — values are the last ones received.")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        // Hangs from the top bar, edge to edge; everything else is inset below it.
         JourneyPanel(tel, enabled, trail, journeys, stamps, onOpenMap,
             onStart = { onSetupOpen(true) }, onEnd = { ask = Ask.END })
-        ServoDial(tel.sail, tel.status?.servoPresent, canCommand, onServo)
-        CourseCard(tel)
-        DestinationCard(tel, here, enabled, onPickOnMap, onAsk = { ask = it })
-        if (!canCommand) Muted("Commands are unavailable on this link (see Diagnostics).")
-        JourneyLogCard(journeys, onReviewJourney)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            NoticeCard(notice, busy)
+            if (!live) Muted("Not live — values are the last ones received.")
+            ServoDial(tel.sail, tel.status?.servoPresent, canCommand, onServo)
+            CourseCard(tel)
+            DestinationCard(tel, here, enabled, onPickOnMap, onAsk = { ask = it })
+            if (!canCommand) Muted("Commands are unavailable on this link (see Diagnostics).")
+            JourneyLogCard(journeys, onReviewJourney)
+        }
     }
 
     // The modal first, so the confirmations below open over it.
-    if (setupOpen && !journeyOpen) JourneySetupDialog(
-        tel, enabled,
-        onSetHere = { ask = Ask.SET_HERE },
+    if (setupOpen && (!journeyOpen || embark != null)) JourneySetupDialog(
+        tel, enabled, embark,
         onPickOnMap = onPickOnMap,
-        onUseMission = { ask = Ask.USE_MISSION },
-        onStart = onStartJourney,
-        onDismiss = { onSetupOpen(false) },
+        // Chosen in the modal, so no second ask; the Targets notify moves it on to "Ready to go?".
+        onUseMission = { run("Use mission target", Op.DEST_SET_MISSION, ByteArray(0)) {} },
+        onEmbark = {
+            embark = Embark.Sending
+            onStartJourney { r -> embark = if (r.code.ok) Embark.Started else Embark.Failed(r.message) }
+        },
+        onDismiss = { embark = null; onSetupOpen(false) },
     )
 
     when (ask) {
@@ -148,10 +153,10 @@ fun NavigateTab(
             onDismiss = { ask = null },
         )
         Ask.END -> ConfirmDialog(
-            title = "End the journey?",
+            title = "Stop the journey?",
             body = "The turtle stamps its arrival point from its GPS. Without a fix the journey still ends, " +
                 "but no arrival point is recorded.",
-            confirm = "End journey",
+            confirm = "Stop journey",
             onConfirm = onEndJourney,
             onDismiss = { ask = null },
         )
@@ -246,9 +251,7 @@ private fun DestinationCard(
                 Muted("Following a waypoint route; the point shown is its final target.")
         }
         Spacer8()
-        PinkButton("Set to turtle's current position", { onAsk(Ask.SET_HERE) }, enabled = enabled)
-        Muted("Uses the turtle's GPS, not this phone's.")
-        Spacer8()
+        GreenOutlineButton("Set to turtle's current position", { onAsk(Ask.SET_HERE) }, enabled = enabled)
         GreenOutlineButton("Pick on map", onPickOnMap, enabled = enabled)
         GreenOutlineButton("Use mission target", { onAsk(Ask.USE_MISSION) },
             enabled = enabled && t?.mission != null)

@@ -47,8 +47,8 @@ private data class NorthAsk(val from: Int, val to: Int, val headingDeg: Double)
 /**
  * Diagnostics (app plan Phase 5): sensor health, navigation and the shore
  * link, the wind-finder (nav sweep, and the bench sweep behind "Advanced"),
- * compass calibration, the turtle clock and secure mode, then the link
- * and Device Information.
+ * compass calibration, the turtle clock and secure mode, then the link,
+ * the Bluetooth power test and Device Information.
  */
 @Composable
 fun DiagnosticsTab(
@@ -62,6 +62,7 @@ fun DiagnosticsTab(
     onPair: () -> Unit,
     onSetClock: () -> Unit,
     onSecureMode: (Boolean) -> Unit,
+    powerTest: PowerTestUi,
     onDisconnect: () -> Unit,
 ) {
     val canCommand = state is LinkState.Ready && !state.readOnly
@@ -140,6 +141,7 @@ fun DiagnosticsTab(
         ClockCard(tel, enabled = enabled, onSetClock)
         SecureModeCard(tel, enabled = enabled, onSecureMode)
         LinkCard(tel, bondState)
+        PowerTestCard(powerTest, tel, enabled = enabled)
 
         if (canCommand && bondState != BluetoothDevice.BOND_BONDED) GreenOutlineButton("Pair with this turtle", onPair)
         GreenOutlineButton(if (state is LinkState.Disconnected) "Back to scan" else "Disconnect", onDisconnect)

@@ -1,5 +1,5 @@
 <resources>
-    <!-- Android 12+ always shows a system launch splash. Make it plain green
+    <!-- Android 12+ always shows a system launch splash. Make it plain green (the light contour background's #017919)
          with no icon so it hands off seamlessly to the animated turtle
          splash (ui/SplashScreen.kt). -->
     <style name="Theme.Wrangler" parent="android:Theme.Material.Light.NoActionBar">

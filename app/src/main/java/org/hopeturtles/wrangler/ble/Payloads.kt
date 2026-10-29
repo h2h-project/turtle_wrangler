@@ -118,6 +118,48 @@ object Payloads {
         return BenchSweep(wind, alt, conf)
     }
 
+    /** BLE_POWER_TEST `<BB>` seconds per block (20–255), rounds (1–10). */
+    fun powerTest(blockS: Int, rounds: Int): ByteArray =
+        byteArrayOf(blockS.coerceIn(20, 255).toByte(), rounds.coerceIn(1, 10).toByte())
+
+    /** BLE_POWER_TEST OK → `<H>` seconds the test takes. */
+    fun powerTestSeconds(p: ByteArray): Int? = if (p.size < 2) null else rd(p).short.toInt() and 0xFFFF
+
+    /** BLE_POWER_RESULT OK → header `<IBBBB>` + n × row `<BHiHHHB>`; null if short. */
+    fun powerResult(p: ByteArray): PowerTest? {
+        if (p.size < 8) return null
+        val b = rd(p)
+        val finishedAt = b.int.toLong() and 0xFFFF_FFFFL
+        val blockS = b.get().toInt() and 0xFF
+        val rounds = b.get().toInt() and 0xFF
+        val n = b.get().toInt() and 0xFF
+        val flags = b.get().toInt() and 0xFF
+        if (p.size < 8 + n * POWER_ROW) return null
+        val rows = List(n) {
+            val start = b.position()
+            val mode = b.get().toInt() and 0xFF
+            val iv = b.short.toInt() and 0xFFFF
+            val mean = b.int
+            val sem = b.short.toInt() and 0xFFFF
+            val samples = b.short.toInt() and 0xFFFF
+            val mv = b.short.toInt() and 0xFFFF
+            val rowFlags = b.get().toInt() and 0xFF
+            b.position(start + POWER_ROW)
+            PowerRow(
+                mode = PowerMode.entries.getOrElse(mode) { PowerMode.UNKNOWN },
+                intervalMs = iv,
+                meanMa = if (mean == 0x7FFFFFFF) null else mean / 1000.0,
+                semMa = if (sem == 0xFFFF) null else sem / 1000.0,
+                samples = samples,
+                batteryV = if (mv == 0xFFFF) null else mv / 1000.0,
+                disturbed = rowFlags and 1 != 0,
+            )
+        }
+        return PowerTest(finishedAt.takeIf { it > 0 }, blockS, rounds, aborted = flags and 1 != 0, rows)
+    }
+
+    private const val POWER_ROW = 14
+
     /** DEST_SET_HERE OK → `<ii>` the stamped lat/lon × 1e7. */
     fun latLon(p: ByteArray): LatLon? {
         if (p.size < 8) return null
@@ -139,6 +181,29 @@ enum class NotStamped(val why: String) {
     GPS_OFF_NO_VALUES("GPS is off and there are no sensor values"),
     NO_FIX_NO_VALUES("no GPS fix and no sensor values"),
     OTHER("the turtle was busy sampling — try again"),
+}
+
+/** BLE_POWER_RESULT row kinds, in the firmware's order. */
+enum class PowerMode { RADIO_OFF, SILENT, ADVERTISING, UNKNOWN }
+
+/**
+ * One kind of block from the Bluetooth power test, pooled over its rounds.
+ * [meanMa] keeps the INA219's raw sign like `Power.currentMa`: positive =
+ * drawing from the battery, negative = charging (USB was plugged in, so
+ * the test says nothing). [semMa] is the standard error of that mean.
+ * [disturbed]: a phone connected during it.
+ */
+data class PowerRow(
+    val mode: PowerMode, val intervalMs: Int, val meanMa: Double?, val semMa: Double?,
+    val samples: Int, val batteryV: Double?, val disturbed: Boolean,
+)
+
+/** The last BLE_POWER_TEST, as BLE_POWER_RESULT returns it. [finishedAt]: unix s, null = clock not set. */
+data class PowerTest(
+    val finishedAt: Long?, val blockS: Int, val rounds: Int, val aborted: Boolean, val rows: List<PowerRow>,
+) {
+    /** The radio on but silent: what each advertising row is compared with. */
+    val silent: PowerRow? get() = rows.firstOrNull { it.mode == PowerMode.SILENT }
 }
 
 /** SERVO_BENCH_SWEEP result: the wind angle, the other side's, and how sure (0–100 %). */

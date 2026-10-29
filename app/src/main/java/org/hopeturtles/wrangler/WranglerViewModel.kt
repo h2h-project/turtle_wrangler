@@ -28,7 +28,9 @@ import org.hopeturtles.wrangler.ble.LinkState
 import org.hopeturtles.wrangler.ble.NotStamped
 import org.hopeturtles.wrangler.ble.Op
 import org.hopeturtles.wrangler.ble.Payloads
+import org.hopeturtles.wrangler.ble.PowerTest
 import org.hopeturtles.wrangler.ble.ResultCode
+import org.hopeturtles.wrangler.ble.StampOk
 import org.hopeturtles.wrangler.ble.TrackPoint
 import org.hopeturtles.wrangler.ble.TurtleCodec
 import org.hopeturtles.wrangler.ble.TurtleConnection
@@ -41,6 +43,15 @@ import org.hopeturtles.wrangler.data.LastSeen
 import org.hopeturtles.wrangler.data.LastSeenStore
 import org.hopeturtles.wrangler.data.StampEntry
 import org.hopeturtles.wrangler.data.StampLogStore
+import org.hopeturtles.wrangler.shore.AccountStore
+import org.hopeturtles.wrangler.shore.BuwanaLogin
+import org.hopeturtles.wrangler.shore.Server
+import org.hopeturtles.wrangler.shore.ShoreApi
+import org.hopeturtles.wrangler.shore.ShoreDetail
+import org.hopeturtles.wrangler.shore.ShoreError
+import org.hopeturtles.wrangler.shore.ShorePoint
+import org.hopeturtles.wrangler.shore.ShoreSession
+import org.hopeturtles.wrangler.shore.ShoreTurtle
 import org.hopeturtles.wrangler.ui.Format
 import org.hopeturtles.wrangler.ui.Geo
 import org.hopeturtles.wrangler.ui.activeTarget
@@ -59,6 +70,15 @@ data class EnvSample(
 
 /** One message line under the controls: what the last action did. */
 data class Notice(val text: String, val ok: Boolean)
+
+/** "My turtles" from hopeturtles.org; [atMs] is when this phone fetched it (0 = never). */
+data class ShoreList(val turtles: List<ShoreTurtle> = emptyList(), val loading: Boolean = false, val atMs: Long = 0)
+
+/** One turtle's shore view: [detail] and its [track] once fetched. */
+data class ShoreView(
+    val id: Long, val name: String,
+    val detail: ShoreDetail? = null, val track: List<ShorePoint> = emptyList(), val loading: Boolean = false,
+)
 
 @SuppressLint("MissingPermission")   // MainActivity gates everything on BLUETOOTH_SCAN/CONNECT
 class WranglerViewModel(app: Application) : AndroidViewModel(app) {
@@ -129,6 +149,8 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
     private var backfilledOpen: Long? = null
     /** After a failed sync (e.g. not paired yet), wait before trying again. */
     private var syncRetryAtMs = 0L
+    /** The turtle timed out during a sync: don't ask again this connection (see [maybeSyncJourneys]). */
+    private var syncStopped = false
 
     /** Turtle clock minus phone clock (ms), from the last `device_now`. */
     private var clockOffsetMs: Long? = null
@@ -168,6 +190,12 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         _bondState.value = t.device.bondState
         _notice.value = null
         link.connect()
+        // Foreground while linked: the link and its background reconnect
+        // keep going with the screen off.
+        LinkService.start(getApplication(), t.name)
+        powerJob?.cancel()
+        _powerTest.value = null
+        _powerTestUntil.value = null
         _battHistory.value = emptyList()
         _envHistory.value = emptyList()
         _stampLog.value = stampStore.load(t.address)
@@ -178,6 +206,7 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         syncedLastEnded = null
         backfilledOpen = null
         syncRetryAtMs = 0L
+        syncStopped = false
         clockOffsetMs = null
         viewModelScope.launch {
             val log = kotlinx.coroutines.withContext(journeyIo) { journeyStore.load(t.address) }
@@ -241,6 +270,9 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         syncJob?.cancel()
+        powerJob?.cancel()
+        _powerTestUntil.value = null
+        LinkService.stop(getApplication())
         snapshotJob?.cancel()
         historyJob?.cancel()
         servoJob?.cancel()
@@ -352,8 +384,9 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
      * Servo dial: move the sail servo to [deg] (0–180 of its full travel).
      * Latest wins — while one SERVO_SET_ANGLE is in flight, newer angles
      * replace each other, so a fast drag never queues up a backlog and the
-     * turtle always ends where the finger stopped. Successes are silent; a
-     * failure stops the stream and says why.
+     * turtle always ends where the finger stopped. Successes are silent. A
+     * timeout while the finger has moved on just sends the newer angle; any
+     * other failure, or a timeout on the last angle, stops and says why.
      */
     fun servoTo(deg: Int) {
         val c = client ?: return
@@ -365,6 +398,7 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
                 servoWanted = null
                 val r = c.send(Op.SERVO_SET_ANGLE, Payloads.servoAngle(d))
                 if (!r.code.ok) {
+                    if (r.code == ResultCode.TIMEOUT && servoWanted != null) continue
                     servoWanted = null
                     _notice.value = Notice("Sail servo: ${r.message}", false)
                     if (r.code == ResultCode.NOT_BONDED) pair()
@@ -379,9 +413,12 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * GPS tab's Stamp button: one GPS_STAMP, logged on the phone whatever
      * the outcome, with the turtle's position from the latest telemetry.
+     * [onDone] gets the turtle's confirmation, or null when nothing was
+     * stamped (or the command couldn't be sent), for the button's check mark.
      */
-    fun stamp() {
-        val link = _connection.value ?: return
+    fun stamp(onDone: (StampOk?) -> Unit = {}) {
+        val link = _connection.value
+        if (link == null || client == null || _busy.value != null) { onDone(null); return }
         command("Stamp", Op.GPS_STAMP) { r ->
             val tel = link.telemetry.value
             val now = System.currentTimeMillis()
@@ -416,6 +453,7 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
                 },
                 ok != null,
             )
+            onDone(ok)
         }
     }
 
@@ -424,9 +462,10 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * JOURNEY_START. The turtle stamps its own GPS fix as the departure; the
      * contract doesn't echo it, so the phone records the turtle's position
-     * from the same moment for the map.
+     * from the same moment for the map. [onDone] sees the result, for the
+     * start modal's "All aboard!" or "couldn't start".
      */
-    fun startJourney() {
+    fun startJourney(onDone: (CommandResult) -> Unit = {}) {
         val link = _connection.value ?: return
         command("Start journey", Op.JOURNEY_START) { r ->
             when {
@@ -445,6 +484,7 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
                 r.code == ResultCode.WRONG_STATE -> say("A journey is already open on the turtle.", false)
                 else -> say("Couldn't start the journey: ${r.message}", false)
             }
+            onDone(r)
         }
     }
 
@@ -512,10 +552,13 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
      * when there's something new: a newly ended journey (`last_journey_id`
      * changed), or an open journey whose earlier track this phone hasn't
      * seen. Quiet: no notice, no busy state, nothing asked of the user; a
-     * failure (not paired yet, link gone) just waits [SYNC_RETRY_MS].
+     * refusal (not paired yet) just waits [SYNC_RETRY_MS]. A timeout stops
+     * the sync for this connection: the turtle runs commands inside its
+     * button loop, and turtleOS 2.6.0 took seconds per JOURNEY_TRACK, so
+     * asking again would freeze its screens again.
      */
     private fun maybeSyncJourneys(link: TurtleConnection, t: TurtleTelemetry) {
-        if (!journeysLoaded || syncJob?.isActive == true) return
+        if (!journeysLoaded || syncStopped || syncJob?.isActive == true) return
         val ji = t.journey ?: return
         val st = link.state.value
         if (st !is LinkState.Ready || st.readOnly) return
@@ -524,60 +567,81 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         val open = ji.openId?.takeIf { it != backfilledOpen }
         if (!list && open == null) return
         syncJob = viewModelScope.launch {
-            val ok = syncJourneys(link, ji.lastEndedId.takeIf { list }, open)
-            if (!ok) syncRetryAtMs = System.currentTimeMillis() + SYNC_RETRY_MS
+            val code = syncJourneys(link, ji.lastEndedId.takeIf { list }, open)
+            when {
+                code.ok -> {}
+                code == ResultCode.TIMEOUT -> {
+                    Log.w("Journeys", "turtle timed out during the journey sync; not asking again this connection")
+                    syncStopped = true
+                }
+                else -> syncRetryAtMs = System.currentTimeMillis() + SYNC_RETRY_MS
+            }
         }
     }
+
+    /** A journey sync command the turtle didn't answer with OK. */
+    private class SyncFailed(val code: ResultCode) : Exception()
 
     /**
      * The sync itself. Ended journeys come newest first from JOURNEY_LIST;
-     * each new one is merged ([JourneyRecord.withTurtle]) with its track
-     * ([JourneyRecord.withTurtlePoints]), stopping at the first one already
-     * merged with its track. Then the open journey's track so far. Returns
-     * false if the turtle stopped answering.
+     * each new one is merged ([JourneyRecord.withTurtle]), with its track
+     * ([JourneyRecord.withTurtlePoints]) only if this phone hasn't got the
+     * turtle's track for it yet, stopping at the first one already merged
+     * with its track. Then the open journey's track so far. Returns OK, or
+     * the code of the command that failed (NOT_CONNECTED if the link changed).
      */
-    private suspend fun syncJourneys(link: TurtleConnection, lastEnded: Long?, open: Long?): Boolean {
-        val c = client ?: return false
+    private suspend fun syncJourneys(link: TurtleConnection, lastEnded: Long?, open: Long?): ResultCode {
+        val c = client ?: return ResultCode.NOT_CONNECTED
         val address = link.device.address
-        if (lastEnded != null) {
-            var i = 0
-            var count = 1
-            while (i < count) {
-                val r = c.send(Op.JOURNEY_LIST, Payloads.journeyList(i))
-                if (r.code == ResultCode.BAD_VALUE) break                    // past the end
-                if (!r.code.ok) return false
-                val (n, tj) = TurtleCodec.journeyListResult(r.payload) ?: return false
-                count = n
-                val have = _journeys.value.find { it.id == tj.id }
-                if (have != null && have.turtle && have.turtleTrack) break    // older ones are done
-                val pts = fetchTrack(c, tj.id)
-                // Re-read: the live tracker may have touched it while we waited.
-                var rec = (_journeys.value.find { it.id == tj.id } ?: JourneyRecord(tj.id)).withTurtle(tj)
-                if (pts != null) rec = rec.withTurtlePoints(pts, TRACK_MAX).copy(turtleTrack = true)
-                if (_connection.value !== link) return false
-                putJourney(address, rec)
-                i++
+        try {
+            if (lastEnded != null) {
+                var i = 0
+                var count = 1
+                while (i < count) {
+                    val r = c.send(Op.JOURNEY_LIST, Payloads.journeyList(i))
+                    if (r.code == ResultCode.BAD_VALUE) break                    // past the end
+                    if (!r.code.ok) return r.code
+                    val (n, tj) = TurtleCodec.journeyListResult(r.payload) ?: return ResultCode.UNRECOGNISED
+                    count = n
+                    val have = _journeys.value.find { it.id == tj.id }
+                    if (have != null && have.turtle && have.turtleTrack) break    // older ones are done
+                    // A refused track still lets the record merge; a timeout stops the sync.
+                    val pts = if (have?.turtleTrack == true) null else try {
+                        fetchTrack(c, tj.id)
+                    } catch (e: SyncFailed) {
+                        if (e.code == ResultCode.TIMEOUT) throw e
+                        null
+                    }
+                    // Re-read: the live tracker may have touched it while we waited.
+                    var rec = (_journeys.value.find { it.id == tj.id } ?: JourneyRecord(tj.id)).withTurtle(tj)
+                    if (pts != null) rec = rec.withTurtlePoints(pts, TRACK_MAX).copy(turtleTrack = true)
+                    if (_connection.value !== link) return ResultCode.NOT_CONNECTED
+                    putJourney(address, rec)
+                    i++
+                }
+                syncedLastEnded = lastEnded
             }
-            syncedLastEnded = lastEnded
+            if (open != null) {
+                val pts = fetchTrack(c, open)
+                if (_connection.value !== link) return ResultCode.NOT_CONNECTED
+                val cur = _journeys.value.find { it.id == open } ?: JourneyRecord(open)
+                putJourney(address, cur.withTurtlePoints(pts, TRACK_MAX))
+                backfilledOpen = open
+            }
+        } catch (e: SyncFailed) {
+            return e.code
         }
-        if (open != null) {
-            val pts = fetchTrack(c, open) ?: return false
-            if (_connection.value !== link) return false
-            val cur = _journeys.value.find { it.id == open } ?: JourneyRecord(open)
-            putJourney(address, cur.withTurtlePoints(pts, TRACK_MAX))
-            backfilledOpen = open
-        }
-        return true
+        return ResultCode.OK
     }
 
-    /** Every JOURNEY_TRACK page of journey [id], or null if the turtle refused. */
-    private suspend fun fetchTrack(c: CommandClient, id: Long): List<TrackPoint>? {
+    /** Every JOURNEY_TRACK page of journey [id]; throws [SyncFailed] if the turtle refused or didn't answer. */
+    private suspend fun fetchTrack(c: CommandClient, id: Long): List<TrackPoint> {
         val out = ArrayList<TrackPoint>()
         var start = 0
         while (true) {
             val r = c.send(Op.JOURNEY_TRACK, Payloads.journeyTrack(id, start))
-            if (!r.code.ok) return null
-            val page = TurtleCodec.journeyTrackResult(r.payload) ?: return null
+            if (!r.code.ok) throw SyncFailed(r.code)
+            val page = TurtleCodec.journeyTrackResult(r.payload) ?: throw SyncFailed(ResultCode.UNRECOGNISED)
             out += page.points
             start += page.n
             if (page.n == 0 || start >= page.total) return out
@@ -656,14 +720,200 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ------------------------------------------------------------ Bluetooth power test
+
+    /** The last BLE_POWER_TEST results read from this turtle (Diagnostics). */
+    private val _powerTest = MutableStateFlow<PowerTest?>(null)
+    val powerTest: StateFlow<PowerTest?> = _powerTest.asStateFlow()
+
+    /** While a power test runs: when the turtle should be back (phone clock, ms). */
+    private val _powerTestUntil = MutableStateFlow<Long?>(null)
+    val powerTestUntil: StateFlow<Long?> = _powerTestUntil.asStateFlow()
+
+    private var powerJob: Job? = null
+
+    /**
+     * BLE_POWER_TEST: the turtle drops the link, measures each advertising
+     * rate with its INA219, then opens a fresh window. The link holds off
+     * for the test's length instead of retrying into it, then reconnects,
+     * and the results are read as soon as it's Ready.
+     */
+    fun runPowerTest(blockS: Int, rounds: Int) {
+        val link = _connection.value ?: return
+        if (_busy.value != null) return
+        // Before sending: the turtle drops the link ~0.3 s after its OK.
+        val guessMs = (rounds * 7 * blockS + 10) * 1000L + POWER_TEST_MARGIN_MS
+        link.holdOff(guessMs)
+        command("Bluetooth power test", Op.BLE_POWER_TEST, Payloads.powerTest(blockS, rounds)) { r ->
+            if (!r.code.ok) {
+                link.holdOff(0)
+                when (r.code) {
+                    ResultCode.NO_HARDWARE -> say("The power test needs the turtle's battery monitor (INA219).", false)
+                    ResultCode.WRONG_STATE -> say("End the journey first: the autopilot would stop steering " +
+                        "for the whole test.", false)
+                    else -> {}
+                }
+                return@command
+            }
+            val ms = (Payloads.powerTestSeconds(r.payload)?.let { it * 1000L + POWER_TEST_MARGIN_MS }) ?: guessMs
+            link.holdOff(ms)
+            val until = System.currentTimeMillis() + ms
+            _powerTestUntil.value = until
+            say("The turtle is measuring for about ${(ms + 59_999) / 60_000} min. It drops the link now and " +
+                "comes back when it's done; the results show up in Diagnostics.", true)
+            powerJob?.cancel()
+            powerJob = viewModelScope.launch {
+                while (_connection.value === link) {
+                    val ready = link.state.value.let { it is LinkState.Ready && !it.readOnly }
+                    if (ready && System.currentTimeMillis() >= until && _busy.value == null) break
+                    delay(1_000)
+                }
+                _powerTestUntil.value = null
+                if (_connection.value === link) readPowerTest(quiet = true)
+            }
+        }
+    }
+
+    /** BLE_POWER_RESULT: the last test's results. [quiet]: only failures are said. */
+    fun readPowerTest(quiet: Boolean = false) {
+        command("Read power test", Op.BLE_POWER_RESULT, quiet = quiet) { r ->
+            when {
+                r.code.ok -> Payloads.powerResult(r.payload).let { t ->
+                    _powerTest.value = t
+                    if (t == null) say("The turtle's power test results were unreadable.", false)
+                    else if (quiet) say("Bluetooth power test results are in.", true)
+                }
+                r.code == ResultCode.WRONG_STATE && r.payload.firstOrNull() == 0.toByte() ->
+                    say("No power test has run on this turtle yet.", false)
+                r.code == ResultCode.WRONG_STATE ->
+                    say("The link's packet size is too small for the results. Reconnect and try again.", false)
+                quiet -> say("Couldn't read the power test: ${r.message}", false)
+            }
+        }
+    }
+
     fun say(text: String, ok: Boolean) {
         _notice.value = Notice(text, ok)
+    }
+
+    // ------------------------------------------------------------ shore data (hopeturtles.org)
+    // App plan Phase 8: turtles out of Bluetooth range, as they last reported
+    // over WiFi. Read-only; never shown as a live reading.
+
+    private val accountStore = AccountStore(app)
+    private val buwana = BuwanaLogin(app)
+    private val _shoreSession = MutableStateFlow(accountStore.load())
+    val shoreSession: StateFlow<ShoreSession?> = _shoreSession.asStateFlow()
+    private val shore = ShoreApi { _shoreSession.value?.token }
+
+    private val _shoreList = MutableStateFlow(ShoreList())
+    val shoreList: StateFlow<ShoreList> = _shoreList.asStateFlow()
+
+    private val _shoreView = MutableStateFlow<ShoreView?>(null)
+    val shoreView: StateFlow<ShoreView?> = _shoreView.asStateFlow()
+
+    /** What the last login or fetch did (its own line, apart from turtle commands). */
+    private val _shoreNotice = MutableStateFlow<Notice?>(null)
+    val shoreNotice: StateFlow<Notice?> = _shoreNotice.asStateFlow()
+
+    private val _shoreBusy = MutableStateFlow(false)
+    val shoreBusy: StateFlow<Boolean> = _shoreBusy.asStateFlow()
+
+    /** The Custom Tab to log in with, or null (and a notice) if this build has no Buwana client. */
+    fun shoreLoginIntent(): Intent? {
+        if (!Server.configured) {
+            _shoreNotice.value = Notice("Login isn't set up in this build of Wrangler yet.", false)
+            return null
+        }
+        _shoreNotice.value = null
+        return buwana.intent()
+    }
+
+    /** The Custom Tab came back: trade Buwana's ID token for a hopeturtles.org app token. */
+    fun shoreLoginResult(result: Intent?) {
+        viewModelScope.launch {
+            _shoreBusy.value = true
+            try {
+                val session = shore.login(buwana.idToken(result))
+                accountStore.save(session)
+                _shoreSession.value = session
+                _shoreNotice.value = null
+                refreshShoreList()
+            } catch (e: BuwanaLogin.LoginFailed) {
+                _shoreNotice.value = Notice(e.message ?: "Login failed.", false)
+            } catch (e: ShoreError) {
+                _shoreNotice.value = Notice(e.text, false)
+            } finally {
+                _shoreBusy.value = false
+            }
+        }
+    }
+
+    fun shoreLogout() {
+        val had = _shoreSession.value ?: return
+        viewModelScope.launch {
+            // Revoke on the server if it can be reached; forget it here either way.
+            try { shore.logout() } catch (e: ShoreError) { Log.w("Shore", "logout: ${e.code}") }
+            if (_shoreSession.value == had) dropShoreSession(null)
+        }
+    }
+
+    fun refreshShoreList() {
+        if (_shoreSession.value == null || _shoreList.value.loading) return
+        viewModelScope.launch {
+            _shoreList.value = _shoreList.value.copy(loading = true)
+            try {
+                _shoreList.value = ShoreList(shore.turtles(), atMs = System.currentTimeMillis())
+            } catch (e: ShoreError) {
+                _shoreList.value = _shoreList.value.copy(loading = false)
+                shoreFailed(e)
+            }
+        }
+    }
+
+    fun openShoreTurtle(t: ShoreTurtle) {
+        _shoreView.value = ShoreView(t.id, t.name)
+        refreshShoreTurtle()
+    }
+
+    fun closeShoreTurtle() {
+        _shoreView.value = null
+    }
+
+    fun refreshShoreTurtle() {
+        val v = _shoreView.value ?: return
+        if (v.loading) return
+        viewModelScope.launch {
+            _shoreView.value = v.copy(loading = true)
+            try {
+                val detail = shore.latest(v.id)
+                val track = shore.track(v.id, SHORE_TRACK_HOURS)
+                if (_shoreView.value?.id == v.id) _shoreView.value = ShoreView(v.id, detail.name, detail, track)
+            } catch (e: ShoreError) {
+                if (_shoreView.value?.id == v.id) _shoreView.value = _shoreView.value?.copy(loading = false)
+                shoreFailed(e)
+            }
+        }
+    }
+
+    private fun shoreFailed(e: ShoreError) {
+        if (e.loggedOut) dropShoreSession(Notice(e.text, false))
+        else _shoreNotice.value = Notice(e.text, false)
+    }
+
+    private fun dropShoreSession(why: Notice?) {
+        accountStore.clear()
+        _shoreSession.value = null
+        _shoreList.value = ShoreList()
+        _shoreView.value = null
+        _shoreNotice.value = why
     }
 
     override fun onCleared() {
         try { getApplication<Application>().unregisterReceiver(bondReceiver) } catch (_: Exception) {}
         disconnect()
         stopScan()
+        buwana.dispose()
     }
 
     companion object {
@@ -675,5 +925,7 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         const val END_SEEN_S = 120L            // ended within this of being seen open = seen
         const val SEEN_SAVE_S = 60L
         const val SYNC_RETRY_MS = 60_000L
+        const val POWER_TEST_MARGIN_MS = 10_000L   // the turtle's restart after its test
+        const val SHORE_TRACK_HOURS = 24       // the shore map's trail: a day back from the last fix
     }
 }

@@ -2,10 +2,10 @@ package org.hopeturtles.wrangler.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,18 +43,22 @@ import kotlinx.coroutines.delay
 import org.hopeturtles.wrangler.ble.Handshake
 import org.hopeturtles.wrangler.ble.HandshakeStep
 import org.hopeturtles.wrangler.ble.LinkState
+import org.hopeturtles.wrangler.ui.theme.Brand
 import org.hopeturtles.wrangler.ui.theme.Wrangler
 
-/** How long the drawer stays down with every step ticked before it slides up. */
+/** How long the drawer stays up with every step ticked before it slides away. */
 private const val DONE_HOLD_MS = 700L
 
 /**
- * Green drawer under the top bar, white on green so it reads as part of it, that slides down
- * while the link is set up and lists every handshake step as it happens. It
- * slides back up once the turtle is Ready. If setup fails it stays down and
- * says which step stopped and why; the top bar's "Scan" is the way back.
- * After an unexpected drop it comes back down while the link reconnects,
- * with "Stop" ([onStop]) to give up and go back to scanning.
+ * Dark grey sheet, white on grey, that slides up from the bottom of the
+ * screen while the link is set up and lists every handshake step as it
+ * happens. It slides back down once the turtle is Ready. If setup fails it
+ * stays up and says which step stopped and why; the top bar's "Scan" is the
+ * way back. After an unexpected drop it comes back up while the link
+ * reconnects, and stays up while it waits for the turtle's beacon (or for
+ * a power test to end), with "Stop" ([onStop]) to give up and go back to
+ * scanning.
+ * The caller places it at the bottom of its box.
  */
 @Composable
 fun ConnectingDrawer(
@@ -67,19 +71,19 @@ fun ConnectingDrawer(
     val failed = state is LinkState.Disconnected && hs.failed != null
     AnimatedVisibility(
         visibleState = shown,
-        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         modifier = modifier,
     ) {
         Surface(
-            color = Wrangler.Primary,
-            shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp),
-            shadowElevation = 3.dp,
+            color = Brand.Charcoal,
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+            shadowElevation = 8.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             // Selectable, so an error can be long-pressed and copied.
             SelectionContainer { Column(
-                Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val ready = state is LinkState.Ready
@@ -88,6 +92,8 @@ fun ConnectingDrawer(
                         when {
                             ready -> "Connected"
                             failed -> "Couldn't connect"
+                            state is LinkState.Waiting && state.untilMs != null -> "Power test running"
+                            state is LinkState.Waiting -> "Waiting for the turtle"
                             state is LinkState.Reconnecting -> "Link lost"
                             reconnecting -> "Reconnecting… (try ${hs.retry})"
                             else -> "Connecting…"
@@ -159,17 +165,17 @@ private fun StaleBondHelp(onForget: () -> Boolean) {
     }
 }
 
-/** Steps still to come, dimmed on the green. */
+/** Steps still to come, dimmed on the grey. */
 private val Faint = Color.White.copy(alpha = 0.5f)
 
 /**
- * Whether the connecting drawer is down, hoisted so the top bar can hide its
- * sections handle meanwhile. Starts up, so the first frame slides it down.
+ * Whether the connecting drawer is up, hoisted so the top bar can hide its
+ * sections handle meanwhile. Starts hidden, so the first frame slides it up.
  */
 @Composable
 fun rememberConnectingDrawer(state: LinkState, hs: Handshake): MutableTransitionState<Boolean> {
     val inSetup = state is LinkState.Connecting || state is LinkState.Preparing ||
-        state is LinkState.Reconnecting
+        state is LinkState.Reconnecting || state is LinkState.Waiting
     val failed = state is LinkState.Disconnected && hs.failed != null
     val shown = remember { MutableTransitionState(false) }
     LaunchedEffect(inSetup, failed) {

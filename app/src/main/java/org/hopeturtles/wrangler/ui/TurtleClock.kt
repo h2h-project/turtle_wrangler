@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -117,7 +116,7 @@ fun SecureModeCard(tel: TurtleTelemetry, enabled: Boolean, onSecureMode: (Boolea
             Switch(
                 checked = on, onCheckedChange = { ask = it },
                 enabled = enabled && (on || !s.rtcBatteryFault),
-                colors = SwitchDefaults.colors(checkedTrackColor = Wrangler.Primary),
+                colors = wranglerSwitchColors(),
             )
         }
         when {

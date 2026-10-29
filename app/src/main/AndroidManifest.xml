@@ -10,7 +10,15 @@
         tools:targetApi="s" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Map tiles for the destination picker (OpenFreeMap). Nothing else goes online. -->
+    <!-- LinkService: keeps the turtle link (and its background reconnect)
+         alive with the screen off. The notification permission only decides
+         whether its notification is shown; the service runs either way. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Map tiles (OpenFreeMap), and the Buwana login + hopeturtles.org app API
+         for turtles out of Bluetooth range. Nothing else goes online. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
@@ -32,5 +40,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".LinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- AppAuth's redirect receiver (the Buwana login coming back) is an
+             AppCompatActivity but declares no theme, so it would inherit
+             Theme.Wrangler and crash. Give it AppAuth's own translucent one. -->
+        <activity
+            android:name="net.openid.appauth.RedirectUriReceiverActivity"
+            android:theme="@style/Theme.AppCompat.Translucent.NoTitleBar"
+            tools:node="merge" />
     </application>
 </manifest>

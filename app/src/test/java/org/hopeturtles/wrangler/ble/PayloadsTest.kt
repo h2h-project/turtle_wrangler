@@ -105,4 +105,47 @@ class PayloadsTest {
         assertArrayEquals(hex("00"), Payloads.servoAngle(-5))
         assertArrayEquals(hex("b4"), Payloads.servoAngle(200))
     }
+
+    @Test fun power_test() {
+        assertArrayEquals(hex("3c03"), Payloads.powerTest(60, 3))
+        assertArrayEquals(hex("1401"), Payloads.powerTest(5, 0))       // clamped to 20 s, 1 round
+        assertEquals(1280, Payloads.powerTestSeconds(hex("0005")))
+        assertNull(Payloads.powerTestSeconds(hex("00")))
+    }
+
+    // Bytes from turtleOS ble_power_test.result_payload(): 60 s x 3, stopped
+    // early; radio off, silent, 500 ms (a phone barged in), 10240 ms empty.
+    @Test fun power_result() {
+        val t = Payloads.powerResult(hex(
+            "c05ae36a3c0304010000003c7500001500e6013d0f00010000459c00001600e6013c0f00" +
+                "02f401faa000001900e0013b0f01020028ffffff7fffff0000ffff00"))!!
+        assertEquals(1793284800L, t.finishedAt)
+        assertEquals(60, t.blockS)
+        assertEquals(3, t.rounds)
+        assertTrue(t.aborted)
+        assertEquals(4, t.rows.size)
+        assertEquals(PowerMode.RADIO_OFF, t.rows[0].mode)
+        assertEquals(30.012, t.rows[0].meanMa!!, 1e-9)
+        assertEquals(40.005, t.silent!!.meanMa!!, 1e-9)
+        val adv = t.rows[2]
+        assertEquals(PowerMode.ADVERTISING, adv.mode)
+        assertEquals(500, adv.intervalMs)
+        assertEquals(41.21, adv.meanMa!!, 1e-9)
+        assertEquals(0.025, adv.semMa!!, 1e-9)
+        assertEquals(480, adv.samples)
+        assertEquals(3.899, adv.batteryV!!, 1e-9)
+        assertTrue(adv.disturbed)
+        val empty = t.rows[3]
+        assertEquals(10240, empty.intervalMs)
+        assertNull(empty.meanMa)
+        assertNull(empty.semMa)
+        assertNull(empty.batteryV)
+        assertFalse(empty.disturbed)
+
+        val none = Payloads.powerResult(hex("0000000014010000"))!!
+        assertNull(none.finishedAt)
+        assertTrue(none.rows.isEmpty())
+        assertNull(Payloads.powerResult(hex("00000000140101")))                  // short header
+        assertNull(Payloads.powerResult(hex("000000001401010000")))              // row missing
+    }
 }

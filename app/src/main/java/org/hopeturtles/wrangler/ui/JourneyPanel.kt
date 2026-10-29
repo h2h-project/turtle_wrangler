@@ -1,6 +1,5 @@
 package org.hopeturtles.wrangler.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,21 +21,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,14 +56,6 @@ fun clockHm(unixS: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()
 fun activeTarget(t: Targets?): LatLon? = when (t?.activeSource) {
     TargetSource.SET_DESTINATION, TargetSource.SET_WAYPOINTS -> t.set
     TargetSource.MISSION_DESTINATION, TargetSource.MISSION_WAYPOINTS -> t.mission
-    else -> null
-}
-
-private fun activeLabel(t: Targets?): String? = when (t?.activeSource) {
-    TargetSource.SET_DESTINATION -> "your target"
-    TargetSource.SET_WAYPOINTS -> "your route's final target"
-    TargetSource.MISSION_DESTINATION -> "the mission target"
-    TargetSource.MISSION_WAYPOINTS -> "the mission route's final target"
     else -> null
 }
 
@@ -109,10 +97,13 @@ fun liveScene(
 // ------------------------------------------------------------------ the panel
 
 /**
- * Navigate's Journey panel (app plan Phase 7b): the journey map with a status
- * pill. With no journey open the map is grey and shows only the turtle; once
- * one is live it is in colour with the departure, the destination, the leg
- * between them, the trail and the course line. Tap the map for the full map.
+ * Navigate's Journey panel (app plan Phase 7b), the screen's main panel: half
+ * the screen high, in the top bar's green, hanging from the bar edge to edge
+ * with rounded bottom corners. The journey map with its status pill
+ * in the corner, and one button under it. With no journey open the map is
+ * grey and shows only the turtle; once one is live it is in colour with the
+ * departure, the destination, the leg between them, the trail and the course
+ * line. Tap the map for the full map.
  */
 @Composable
 fun JourneyPanel(
@@ -126,60 +117,35 @@ fun JourneyPanel(
     onEnd: () -> Unit,
 ) {
     val known = tel.status != null
-    val jid = openJourney(tel)
-    val live = jid != null
+    val live = openJourney(tel) != null
     val scene = if (live) liveScene(tel, trail, journeys, stamps)
         else turtleScene(tel)
-    WCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Journey", fontWeight = FontWeight.Bold, color = Wrangler.Ink, fontSize = 15.sp,
-                modifier = Modifier.weight(1f))
+    val win = LocalWindowInfo.current.containerSize
+    val half = with(LocalDensity.current) { (win.height / 2).toDp() }
+    TopPanel(Modifier.height(half)) {
+        MapFrame(scene, grey = !live, onOpenMap, Modifier.weight(1f)) {
             when {
-                !known -> Pill("Waiting…", Wrangler.TextMuted, Wrangler.CardBorder)
-                live -> Pill("● Live", Color.White, Wrangler.Fuchsia)
-                else -> Pill("No journey", Wrangler.TextMuted, Wrangler.CardBorder)
+                !known -> Pill("Waiting…", Brand.Dark, Color.White.copy(alpha = 0.9f))
+                live -> Pill("● Active journey", Color.White, Wrangler.Fuchsia)
+                else -> Pill("No journey", Brand.Dark, Color.White.copy(alpha = 0.9f))
             }
         }
-        Spacer(Modifier.height(10.dp))
-        MapFrame(scene, grey = !live, onOpenMap, Modifier.height(240.dp))
-        Spacer(Modifier.height(10.dp))
-
-        if (!known) {
-            Muted("Waiting for the turtle's status…")
-            return@WCard
-        }
-        if (live) {
-            val now = tel.shore?.deviceNow ?: (System.currentTimeMillis() / 1000)
-            Field("Started", SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(jid!! * 1000)))
-            Field("Under way for", elapsed(now - jid))
-            Field("Departure", scene.departure?.let { Format.latLon(it.lat, it.lon) }
-                ?: "stamped on the turtle")
-            if (scene.departure == null)
-                Muted("This journey wasn't started from this phone, so its departure point isn't on the map.")
-            Field("Destination", scene.active?.let { Format.latLon(it.lat, it.lon) } ?: "none")
-            activeLabel(tel.targets)?.let { Muted("Steering for $it.") }
-            Field("To go", Format.distance(tel.nav?.distToTargetM))
-            Spacer(Modifier.height(6.dp))
-            Legend(scene)
-            if (trail.isEmpty()) Muted("The trail starts when this phone connects, and moves with the turtle.")
-            Spacer(Modifier.height(8.dp))
-            GreenOutlineButton("End journey", onEnd, enabled = enabled)
-        } else {
-            Text("No journey open", fontWeight = FontWeight.Bold, color = Wrangler.Ink, fontSize = 16.sp)
-            Muted("A journey runs from a departure to a destination. The turtle stamps its departure " +
-                "point and tags every reading until you end it.")
-            Spacer(Modifier.height(8.dp))
-            PinkButton("Start journey", onStart, enabled = enabled)
-        }
+        Spacer(Modifier.height(12.dp))
+        if (live) PinkButton("Stop journey", onEnd, enabled = enabled)
+        else FuchsiaButton("Start journey", onStart, enabled = enabled && known)
     }
 }
 
 /**
  * A map in a rounded frame; tapping it opens the full map. The overlays say
- * when there's no fix or the fix is old, so a blank or faded map isn't a mystery.
+ * when there's no fix or the fix is old, so a blank or faded map isn't a
+ * mystery. [status] sits in the top-right corner.
  */
 @Composable
-fun MapFrame(scene: MapScene, grey: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun MapFrame(
+    scene: MapScene, grey: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier,
+    status: (@Composable () -> Unit)? = null,
+) {
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).border(1.dp, Wrangler.CardBorder,
         RoundedCornerShape(10.dp))) {
         TurtleMap(scene, Modifier.fillMaxSize(), grey = grey)
@@ -190,7 +156,10 @@ fun MapFrame(scene: MapScene, grey: Boolean, onOpen: () -> Unit, modifier: Modif
             scene.stale -> "fix ${scene.fixAgeS ?: "?"} s old"
             else -> null
         }
-        note?.let { Pill(it, Brand.Dark, Color.White.copy(alpha = 0.9f), Modifier.align(Alignment.TopStart).padding(8.dp)) }
+        // Leave the top-right corner to the status pill.
+        note?.let { Pill(it, Brand.Dark, Color.White.copy(alpha = 0.9f), Modifier.align(Alignment.TopStart)
+            .padding(start = 8.dp, top = 8.dp, end = if (status != null) 130.dp else 8.dp)) }
+        status?.let { Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) { it() } }
         Pill("Open map ›", Brand.Dark, Color.White.copy(alpha = 0.9f),
             Modifier.align(Alignment.BottomEnd).padding(8.dp))
     }
@@ -246,122 +215,85 @@ fun elapsed(s: Long): String = when {
 
 // ------------------------------------------------------------------ setup
 
+/** Where the start modal is once Embark! has been tapped. */
+sealed interface Embark {
+    data object Sending : Embark
+    data object Started : Embark
+    data class Failed(val why: String) : Embark
+}
+
 /**
- * "Start journey" modal: check off the departure and the destination, then
- * start. The departure is always the turtle's own position when it starts
- * (JOURNEY_START takes no coordinates), so it's ready once the turtle has a
- * fresh fix. The destination is the turtle's active target; the three ways
- * to set one each ask first (the caller's ConfirmDialogs) or open the picker.
+ * "Start journey" modal. With a destination set: "Ready to go?" and Embark!,
+ * which sends JOURNEY_START; the turtle stamps its own fix as the departure
+ * (it takes no coordinates, and refuses without a fix). Without one, first
+ * choose: pick on the map (the caller opens the picker; the modal is still
+ * open on return), the mission target (sent here, then on to "Ready to go?"),
+ * or cancel. [embark] is the outcome once Embark! is tapped.
  */
 @Composable
 fun JourneySetupDialog(
     tel: TurtleTelemetry,
     enabled: Boolean,
-    onSetHere: () -> Unit,
+    embark: Embark?,
     onPickOnMap: () -> Unit,
     onUseMission: () -> Unit,
-    onStart: () -> Unit,
+    onEmbark: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val p = tel.position
-    val depOk = p?.hasFix == true && !Format.fixStale(p)
-    val target = activeTarget(tel.targets)
-    val destOk = target != null
-    Dialog(onDismissRequest = onDismiss) {
+    val destOk = activeTarget(tel.targets) != null
+    Dialog(onDismissRequest = { if (embark != Embark.Sending) onDismiss() }) {
         Column(
             Modifier.fillMaxWidth().background(Wrangler.Surface, RoundedCornerShape(16.dp))
                 .verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Start a journey", fontWeight = FontWeight.Bold, color = Wrangler.Ink, fontSize = 20.sp)
-            Muted("Set where it leaves from and where it's going. Both must be ticked to start.")
-
-            Step(1, "Departure", depOk)
-            Muted("The turtle's own position when you start: it stamps it from its GPS, not this phone's.")
-            Text(
-                when {
-                    p == null || !p.hasFix -> "No GPS fix yet — take the turtle somewhere with open sky."
-                    !depOk -> "Its fix is ${p.fixAgeS} s old — waiting for a fresh one."
-                    else -> "Now at ${Format.latLon(p.lat, p.lon)} (${p.sats ?: "?"} satellites)."
-                },
-                color = if (depOk) Wrangler.Text else Wrangler.PinkDark, fontSize = 14.sp,
-            )
-            ChoiceButton("Set to turtle's current position", checked = depOk, onClick = {}, enabled = false)
-
-            Spacer(Modifier.height(4.dp))
-            Step(2, "Destination", destOk)
-            if (destOk) {
-                Text("${Format.latLon(target!!.lat, target.lon)} — ${activeLabel(tel.targets)}",
-                    color = Wrangler.Text, fontSize = 14.sp)
-                Geo.distanceM(turtleAt(tel), target)?.let { Muted("${Format.distance(it)} from the turtle") }
-                ChoiceButton("Destination set", checked = true, onClick = {}, enabled = false)
-                Muted("To change it, use the Destination card on Navigate.")
-            } else {
-                Muted("The turtle has no target. Choose one:")
-                ChoiceButton("Set to turtle's current position", checked = false, onClick = onSetHere,
-                    enabled = enabled, pink = true)
-                ChoiceButton("Pick on map", checked = false, onClick = onPickOnMap, enabled = enabled)
-                ChoiceButton("Use mission target", checked = false, onClick = onUseMission,
-                    enabled = enabled && tel.targets?.mission != null)
-                if (tel.targets?.mission == null) Muted("No mission target is stored on the turtle.")
+            when {
+                embark == Embark.Started -> {
+                    Text("🐢", fontSize = 72.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Text("All aboard!", fontWeight = FontWeight.Bold, color = Wrangler.Ink, fontSize = 30.sp,
+                        modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Text("Your journey has begun.", color = Wrangler.Text, fontSize = 16.sp,
+                        modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Spacer(Modifier.height(4.dp))
+                    GreenOutlineButton("Done", onDismiss)
+                }
+                embark is Embark.Failed -> {
+                    Text("The journey couldn't start", fontWeight = FontWeight.Bold, color = Wrangler.Ink,
+                        fontSize = 20.sp)
+                    Text(embark.why, color = Wrangler.PinkDark, fontSize = 15.sp)
+                    Spacer(Modifier.height(4.dp))
+                    GreenOutlineButton("Close", onDismiss)
+                }
+                destOk -> {
+                    Text("Ready to go?", fontWeight = FontWeight.Bold, color = Wrangler.Ink, fontSize = 20.sp)
+                    Text("We'll set the turtle's departure point to its current location and start the journey.",
+                        color = Wrangler.Text, fontSize = 15.sp)
+                    Muted("Its own GPS position, not this phone's.")
+                    if (tel.status?.rtcSynced == false) {
+                        Text("The turtle's clock isn't set, so it can't date a journey. Set it from the GPS tab first.",
+                            color = Wrangler.PinkDark, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    FuchsiaButton(if (embark == Embark.Sending) "Embarking…" else "Embark!", onEmbark,
+                        enabled = enabled && embark == null)
+                    TextButton(onClick = onDismiss, enabled = embark == null,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        Text("Cancel", color = Wrangler.TextMuted)
+                    }
+                }
+                else -> {
+                    Text("Where to?", fontWeight = FontWeight.Bold, color = Wrangler.Ink, fontSize = 20.sp)
+                    Text("The turtle has no destination yet. Choose one:", color = Wrangler.Text, fontSize = 15.sp)
+                    Spacer(Modifier.height(4.dp))
+                    GreenOutlineButton("Pick on map", onPickOnMap, enabled = enabled)
+                    GreenOutlineButton("Use mission target", onUseMission,
+                        enabled = enabled && tel.targets?.mission != null)
+                    if (tel.targets?.mission == null) Muted("No mission target is stored on the turtle.")
+                    TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        Text("Cancel", color = Wrangler.TextMuted)
+                    }
+                }
             }
-
-            if (tel.status?.rtcSynced == false) {
-                Text("The turtle's clock isn't set, so it can't date a journey. Set it from the GPS tab first.",
-                    color = Wrangler.PinkDark, fontSize = 13.sp)
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss) { Text("Cancel", color = Wrangler.TextMuted) }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = { onDismiss(); onStart() },
-                    enabled = enabled && depOk && destOk,
-                    colors = ButtonDefaults.buttonColors(containerColor = Wrangler.Primary),
-                ) { Text("Start journey", fontWeight = FontWeight.Bold) }
-            }
-            if (!(depOk && destOk)) Muted("Start unlocks once both are ticked.")
         }
-    }
-}
-
-@Composable
-private fun Step(n: Int, title: String, done: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(24.dp).background(if (done) Wrangler.Primary else Wrangler.Surface, CircleShape)
-                .border(2.dp, if (done) Wrangler.Primary else Wrangler.CardBorder, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (done) Icon(Icons.Filled.Check, contentDescription = "done", tint = Color.White,
-                modifier = Modifier.size(16.dp))
-            else Text("$n", color = Wrangler.TextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
-        Text("  $title", fontWeight = FontWeight.Bold, color = Wrangler.Ink, fontSize = 16.sp)
-    }
-}
-
-/** An option button; once [checked] it is greyed out with a tick. */
-@Composable
-private fun ChoiceButton(text: String, checked: Boolean, onClick: () -> Unit, enabled: Boolean, pink: Boolean = false) {
-    val on = enabled && !checked
-    OutlinedButton(
-        onClick = onClick, enabled = on, modifier = Modifier.fillMaxWidth(),
-        border = BorderStroke(1.dp, when {
-            !on -> Wrangler.CardBorder
-            pink -> Wrangler.Pink
-            else -> Wrangler.Light
-        }),
-    ) {
-        if (checked) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = Wrangler.Primary, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(text, fontWeight = FontWeight.Bold, color = when {
-            !on -> Wrangler.TextMuted
-            pink -> Wrangler.PinkDark
-            else -> Wrangler.Ink
-        })
     }
 }

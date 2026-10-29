@@ -1,5 +1,10 @@
 package org.hopeturtles.wrangler.ui
 
+import android.content.Context
+import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,27 +21,34 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.paint
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
@@ -46,6 +58,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.hopeturtles.wrangler.R
 import org.hopeturtles.wrangler.ble.FoundTurtle
 import org.hopeturtles.wrangler.data.LastSeen
 import org.hopeturtles.wrangler.ui.theme.Brand
@@ -55,8 +69,12 @@ import org.hopeturtles.wrangler.ui.theme.Wrangler
  * The green home screen when no turtle is connected: turtles found so far
  * at the top, the ASCII turtle in the middle (it swims while scanning, in
  * place of a spinner), and Scan / Connect to Server at the bottom. Tap
- * Scan again while it's scanning to stop. No top
- * bar, so it reads as a continuation of the splash.
+ * Scan again while it's scanning to stop; Connect to Server opens the
+ * hopeturtles.org login or My turtles (shore data, app plan Phase 8). No top bar, and the splash's
+ * contour background, so it reads as a continuation of the splash.
+ * Top right: sun/moon flips light/dark; ? and ⓘ turn the screen over like a
+ * card (in opposite directions) to the pairing help and the About page.
+ * × or Back turns it back.
  */
 @Composable
 fun ScanScreen(
@@ -67,78 +85,126 @@ fun ScanScreen(
     onScan: () -> Unit,
     onCancel: () -> Unit,
     onPick: (FoundTurtle) -> Unit,
+    onServer: () -> Unit,
 ) {
-    var serverInfo by remember { mutableStateOf(false) }
-
-    Column(
-        Modifier.fillMaxSize().background(Wrangler.Primary).safeDrawingPadding().padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Equal weights above and below keep the turtle in the middle.
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (found.isNotEmpty()) {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(found, key = { it.address }) { t -> TurtleRow(t, onPick) }
-                }
-            } else if (noTurtles && lastSeen.isNotEmpty()) {
-                LastSeenCards(lastSeen)
-            }
-        }
-
-        SwimmingTurtle(scanning)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            when {
-                scanning -> "Looking for\nturtles nearby."
-                found.isNotEmpty() -> "Tap a turtle to connect."
-                noTurtles -> "Sorry, we can't find any turtles nearby. Is the turtle's Bluetooth " +
-                    "window open? Visit its Bluetooth screen to reopen it."
-                else -> "Tap Scan to look for turtles."
-            },
-            color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-
-        Column(
-            Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.Bottom,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // Pink letters on white, no pink fill.
-            // While scanning it reads "Scanning…" and tapping it cancels.
-            Button(
-                onClick = if (scanning) onCancel else onScan,
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-            ) {
-                if (scanning) ScanningLabel()
-                else Text("Scan for Turtles", color = Brand.PinkDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            }
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(
-                onClick = { serverInfo = true },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                border = BorderStroke(1.dp, Color.White),
-            ) {
-                Text("Connect to Server", color = Color.White, fontWeight = FontWeight.Normal, fontSize = 18.sp)
-            }
+    // The card's back: help or about, or none. It stays set while the card
+    // turns back over, and clears once the scan screen faces up again.
+    var back by rememberSaveable { mutableStateOf(Back.NONE) }
+    val turn = remember { Animatable(if (back == Back.NONE) 0f else 180f) }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    fun flipTo(page: Back) {
+        val open = page != Back.NONE
+        if (open) back = page
+        scope.launch {
+            if (animationsOff(ctx)) turn.snapTo(if (open) 180f else 0f)
+            else turn.animateTo(if (open) 180f else 0f, tween(FLIP_MS, easing = FastOutSlowInEasing))
+            if (!open) back = Back.NONE
         }
     }
+    val close = { flipTo(Back.NONE) }
 
-    if (serverInfo) {
-        AlertDialog(
-            onDismissRequest = { serverInfo = false },
-            title = { Text("Connect to Server", fontWeight = FontWeight.Bold, color = Wrangler.Ink) },
-            text = { Text("This feature is still in development.", color = Wrangler.Text) },
-            confirmButton = {
-                TextButton(onClick = { serverInfo = false }) {
-                    Text("OK", color = Wrangler.Primary, fontWeight = FontWeight.Bold)
+    // Behind the card while it's edge-on: plain dark green.
+    Box(Modifier.fillMaxSize().background(Brand.Dark)) {
+        // Help turns one way, About the other. The angle is read only while
+        // drawing; composition changes just once, as the card goes edge-on.
+        val sign = if (back == Back.ABOUT) -1f else 1f
+        val backUp by remember { derivedStateOf { turn.value >= 90f } }
+        if (!backUp) Box(Modifier.fillMaxSize().graphicsLayer {
+            rotationY = sign * turn.value
+            cameraDistance = CAMERA_DISTANCE * density
+        }) {
+            Column(
+                Modifier.fillMaxSize()
+                    .paint(painterResource(R.drawable.splash_background), contentScale = ContentScale.Crop)
+                    .safeDrawingPadding().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Equal weights above and below keep the turtle in the middle; the
+                // status line sits at the top of the lower half so it can't push it.
+                // Top padding clears the ? and ⓘ icons without moving the turtle.
+                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 40.dp)) {
+                    if (found.isNotEmpty()) {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(found, key = { it.address }) { t -> TurtleRow(t, onPick) }
+                        }
+                    } else if (noTurtles && lastSeen.isNotEmpty()) {
+                        LastSeenCards(lastSeen)
+                    }
                 }
-            },
-            containerColor = Wrangler.Surface,
-        )
+
+                SwimmingTurtle(scanning)
+
+                Column(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val status = when {
+                        scanning -> null   // the swimming turtle and the button say it
+                        found.isNotEmpty() -> "Tap a turtle to connect."
+                        noTurtles -> "Sorry, we can't find any turtles nearby. Is the turtle's Bluetooth " +
+                            "window open? Visit its Bluetooth screen to reopen it."
+                        else -> "Tap Scan to look for turtles."
+                    }
+                    if (status != null) Text(
+                        status,
+                        color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 12.dp, start = 16.dp, end = 16.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    // Pink letters on white, no pink fill.
+                    // While scanning it reads "Scanning…" with a spinner, and tapping it cancels.
+                    Button(
+                        onClick = if (scanning) onCancel else onScan,
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                    ) {
+                        if (scanning) Box(Modifier.fillMaxWidth()) {
+                            AsciiSpinner(Modifier.align(Alignment.CenterStart))
+                            ScanningLabel(Modifier.align(Alignment.Center))
+                        } else Text("Scan for Turtles", color = Brand.PinkDark, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = onServer,
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        border = BorderStroke(1.dp, Color.White),
+                    ) {
+                        Text("Connect to Server", color = Color.White, fontWeight = FontWeight.Normal, fontSize = 18.sp)
+                    }
+                }
+            }
+            Row(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(end = 4.dp)) {
+                ThemeToggleButton()
+                CircleGlyphButton("?", "How to pair a turtle", onClick = { flipTo(Back.HELP) })
+                CircleGlyphButton("i", "About Wrangler", onClick = { flipTo(Back.ABOUT) })
+            }
+        } else Box(Modifier.fillMaxSize().graphicsLayer {
+            // Pre-turned half a turn, so the back reads the right way round.
+            rotationY = sign * (turn.value - 180f)
+            cameraDistance = CAMERA_DISTANCE * density
+        }) {
+            when (back) {
+                Back.HELP -> PairingHelp(onClose = close)
+                Back.ABOUT -> AboutScreen(onClose = close)
+                Back.NONE -> {}
+            }
+        }
     }
 }
+
+/** What's on the back of the scan screen when it's turned over. */
+private enum class Back { NONE, HELP, ABOUT }
+
+/** One way, in ms: about the time it takes to turn over a real card. */
+private const val FLIP_MS = 450
+
+/** In dp (× density): far enough back that a full-screen card doesn't distort mid-turn. */
+private const val CAMERA_DISTANCE = 40f
+
+/** The phone's "Remove animations" setting: switch screens without the turn. */
+private fun animationsOff(ctx: Context) =
+    Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 
 /** Swims (logo-2 / logo-3, 0.5 s each) while scanning; smiles otherwise. */
 @Composable
@@ -159,26 +225,45 @@ private fun SwimmingTurtle(scanning: Boolean) {
     AsciiTurtle(frame, fontSize = 8.sp)
 }
 
+private const val MAX_DOTS = 5
+
 /**
- * "Scanning" with dots that count . .. ... (none), 0.5 s each. The dots
- * that aren't showing are drawn transparent so the word never shifts.
+ * "Scanning" with dots that count . .. ... .... ..... (none), 0.5 s each.
+ * The dots that aren't showing are drawn transparent so the word never shifts.
  */
 @Composable
-private fun ScanningLabel() {
+private fun ScanningLabel(modifier: Modifier = Modifier) {
     var dots by remember { mutableIntStateOf(1) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(500)
-            dots = (dots + 1) % 4
+            dots = (dots + 1) % (MAX_DOTS + 1)
         }
     }
     Text(
         buildAnnotatedString {
             append("Scanning")
             append(".".repeat(dots))
-            withStyle(SpanStyle(color = Color.Transparent)) { append(".".repeat(3 - dots)) }
+            withStyle(SpanStyle(color = Color.Transparent)) { append(".".repeat(MAX_DOTS - dots)) }
         },
-        color = Wrangler.Primary, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+        modifier = modifier, color = Wrangler.Primary, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+    )
+}
+
+/** A classic ASCII spinner: a line turning | / - \ at 0.125 s a step. */
+@Composable
+private fun AsciiSpinner(modifier: Modifier = Modifier) {
+    val frames = "|/-\\"
+    var i by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(125)
+            i = (i + 1) % frames.length
+        }
+    }
+    Text(
+        frames[i].toString(), modifier = modifier, color = Wrangler.Primary,
+        fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 18.sp,
     )
 }
 

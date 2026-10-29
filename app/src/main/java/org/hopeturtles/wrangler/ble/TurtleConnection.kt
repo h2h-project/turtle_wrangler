@@ -25,8 +25,12 @@ import java.util.UUID
 private const val TAG = "TurtleConnection"
 private const val PREFERRED_MTU = 185
 
-/** Waits before each reconnect try after an unexpected drop; then give up. */
+/** Waits before each quick reconnect try after an unexpected drop; after the
+ *  last, [LinkState.Waiting] hands the link to Android's background connect. */
 private val RECONNECT_BACKOFF_MS = longArrayOf(1_000, 2_000, 4_000, 8_000, 16_000)
+
+/** A background connect that failed outright is asked for again after this. */
+private const val WAIT_RETRY_MS = 5_000L
 
 /** Where the link is. The UI shows these words; keep them plain. */
 sealed interface LinkState {
@@ -38,6 +42,11 @@ sealed interface LinkState {
     data class Ready(val readOnly: Boolean) : LinkState
     /** The link dropped unexpectedly; waiting [waitMs] before try [attempt] of [of]. */
     data class Reconnecting(val attempt: Int, val of: Int, val waitMs: Long, val reason: String?) : LinkState
+    /** The quick tries are used up: Android connects by itself as soon as it
+     *  hears the turtle's beacon again, however long that takes. [untilMs]:
+     *  the turtle is busy without its radio (power test) until then, so
+     *  nothing is tried before it. Ends only on Ready or the user's Stop. */
+    data class Waiting(val reason: String?, val untilMs: Long? = null) : LinkState
     data class Disconnected(val reason: String?) : LinkState
 }
 
@@ -204,11 +213,14 @@ class TurtleConnection(private val context: Context, val device: BluetoothDevice
     private var pendingDescWrite: CompletableDeferred<Boolean>? = null
 
     // Auto-reconnect: after the link drops unexpectedly, try again with
-    // backoff. Not after disconnect() or a command that ends the link on
-    // purpose (expectEnd), and not when setup itself refused the turtle.
+    // backoff, then wait in the background (autoConnect) until the turtle's
+    // beacon is heard again. Not after disconnect() or a command that ends
+    // the link on purpose (expectEnd), and not when setup itself refused
+    // the turtle.
     @Volatile private var userClosed = false
     @Volatile private var endExpected = false
     private var reconnectAttempt = 0          // 0 = not reconnecting
+    @Volatile private var holdUntilMs = 0L    // holdOff(): no tries before this
 
     fun connect() {
         _state.value = LinkState.Connecting
@@ -222,6 +234,53 @@ class TurtleConnection(private val context: Context, val device: BluetoothDevice
         endExpected = expected
     }
 
+    /** The turtle is about to drop the link and go without its radio for
+     *  [ms] (BLE_POWER_TEST): wait that long, then reconnect as usual. */
+    fun holdOff(ms: Long) {
+        holdUntilMs = System.currentTimeMillis() + ms
+    }
+
+    private fun closeGatt() {
+        try { gatt?.close() } catch (_: Exception) {}
+        gatt = null
+        queue.reset()
+    }
+
+    /** Until [holdUntilMs]: nothing to try, the turtle's radio is busy. */
+    private fun waitForHold(reason: String?) {
+        val until = holdUntilMs
+        Log.i(TAG, "link dropped for the power test — reconnecting after ${until - System.currentTimeMillis()}ms")
+        closeGatt()
+        _state.value = LinkState.Waiting(reason, until)
+        _handshake.value = Handshake(retry = 1, now = "The turtle is measuring its Bluetooth power use. " +
+            "Reconnecting when it finishes")
+        scope.launch {
+            kotlinx.coroutines.delay((until - System.currentTimeMillis()).coerceAtLeast(0))
+            if (userClosed) return@launch
+            holdUntilMs = 0L
+            reconnectAttempt = 0
+            scheduleReconnect(reason)
+        }
+    }
+
+    /**
+     * The quick tries are used up: ask Android for a background connect
+     * (autoConnect), which has no timeout and fires as soon as the turtle
+     * advertises again: its beacon, for a phone it's bonded with.
+     */
+    private fun waitInBackground(reason: String?, again: Boolean) {
+        Log.i(TAG, "link lost (${reason ?: "closed"}) — waiting for the turtle in the background")
+        closeGatt()
+        _state.value = LinkState.Waiting(reason)
+        _handshake.value = Handshake(retry = reconnectAttempt, now = "Waiting for the turtle to come back " +
+            "in range. This phone reconnects by itself as soon as it hears it")
+        scope.launch {
+            if (again) kotlinx.coroutines.delay(WAIT_RETRY_MS)
+            if (userClosed) return@launch
+            gatt = device.connectGatt(context, true, callback, BluetoothDevice.TRANSPORT_LE)
+        }
+    }
+
     private fun scheduleReconnect(reason: String?) {
         reconnectAttempt += 1
         val wait = RECONNECT_BACKOFF_MS[reconnectAttempt - 1]
@@ -229,6 +288,7 @@ class TurtleConnection(private val context: Context, val device: BluetoothDevice
         Log.i(TAG, "link lost (${reason ?: "closed"}) — reconnect $reconnectAttempt of $of in ${wait}ms")
         try { gatt?.close() } catch (_: Exception) {}
         gatt = null
+        queue.reset()
         _state.value = LinkState.Reconnecting(reconnectAttempt, of, wait, reason)
         _handshake.value = Handshake(retry = reconnectAttempt, now = (reason ?: "The turtle closed the connection") +
             ". Try $reconnectAttempt of $of in ${wait / 1000} s")
@@ -247,6 +307,7 @@ class TurtleConnection(private val context: Context, val device: BluetoothDevice
         Log.i(TAG, "link dropped during setup — retrying ($setupRetries)")
         try { gatt?.close() } catch (_: Exception) {}
         gatt = null
+        queue.reset()
         _state.value = LinkState.Connecting
         // Keep the first failure on screen: the step it hit and the status.
         val during = _handshake.value.step.label
@@ -267,6 +328,7 @@ class TurtleConnection(private val context: Context, val device: BluetoothDevice
         userClosed = true
         try { gatt?.close() } catch (_: Exception) {}
         gatt = null
+        queue.reset()
         failPending()
         scope.cancel()
     }
@@ -497,6 +559,7 @@ class TurtleConnection(private val context: Context, val device: BluetoothDevice
         earlyDropStatuses.clear()
         try { gatt?.close() } catch (_: Exception) {}
         gatt = null
+        queue.reset()
         val why = "The turtle dropped the link twice before answering anything ($statuses). " +
             "It has probably forgotten this phone while this phone still holds the old pairing."
         _handshake.update { it.copy(failed = why, staleBond = true) }
@@ -554,15 +617,17 @@ class TurtleConnection(private val context: Context, val device: BluetoothDevice
                     // A drop from Ready, or a failed reconnect try, tries again
                     // unless it was meant (fail() has already set Disconnected).
                     val unexpected = !userClosed && !endExpected && (prior is LinkState.Ready || reconnectAttempt > 0)
-                    if (unexpected && reconnectAttempt < RECONNECT_BACKOFF_MS.size) {
-                        scheduleReconnect(reason)
+                    if (unexpected) {
+                        when {
+                            holdUntilMs > System.currentTimeMillis() -> waitForHold(reason)
+                            reconnectAttempt < RECONNECT_BACKOFF_MS.size -> scheduleReconnect(reason)
+                            else -> waitInBackground(reason,
+                                again = prior is LinkState.Waiting || prior is LinkState.Preparing)
+                        }
                         return
                     }
-                    val gaveUp = unexpected && reconnectAttempt > 0
-                    val why = (reason ?: "The turtle closed the connection") +
-                        if (gaveUp) ". Gave up after $reconnectAttempt tries" else ""
-                    if (inSetup) _handshake.update { it.copy(failed = why) }
-                    _state.value = LinkState.Disconnected(if (gaveUp) why else reason)
+                    if (inSetup) _handshake.update { it.copy(failed = reason ?: "The turtle closed the connection") }
+                    _state.value = LinkState.Disconnected(reason)
                 }
             }
         }
