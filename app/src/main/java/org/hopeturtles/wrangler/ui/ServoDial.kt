@@ -1,6 +1,8 @@
 package org.hopeturtles.wrangler.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
@@ -49,17 +53,19 @@ private const val GRAB_DEG = 6
  * The fitted servo's real travel, end stop to end stop: the MG996R-type
  * servo on the current turtles turns about 270° over servo_min_us..max_us.
  * SERVO_SET_ANGLE's 0..180 always spans that full travel (contract), so the
- * dial draws and labels it as 0..[TRAVEL_DEG] and converts.
+ * dial draws and labels it as 0..[SERVO_TRAVEL_DEG] and converts.
  */
-private const val TRAVEL_DEG = 270
+const val SERVO_TRAVEL_DEG = 270
 
 /** Where the arc starts, in Canvas degrees (0 = right, clockwise): bottom left. */
 private const val ARC_START = 135f
 
 /**
- * Servo dial (Navigate). Slide a finger along the 270° arc to move the sail
+ * Servo dial, the green panel at the top of Diagnostics: the dial on its
+ * own light frame, edge to edge like the Dashboard's heading panel. Slide a
+ * finger along the 270° arc to move the sail
  * servo from one end stop (0°, bottom left) over the top to the other
- * ([TRAVEL_DEG]°, bottom right) — SERVO_SET_ANGLE, streamed latest-wins by
+ * ([SERVO_TRAVEL_DEG]°, bottom right) — SERVO_SET_ANGLE, streamed latest-wins by
  * the ViewModel. Values here are the command's 0..180 scale; only the
  * drawing and the labels are in real degrees. Only touches on the arc band
  * are taken, so the page still scrolls elsewhere.
@@ -79,8 +85,11 @@ fun ServoDial(sail: Sail?, servoPresent: Boolean?, enabled: Boolean, onSet: (Int
     val shown: Double? = if (recent && local != null) local!!.toDouble() else sail?.servoPosDeg ?: local?.toDouble()
     val shownNow by rememberUpdatedState(shown)
 
-    WCard {
-        CardLabel("Sail servo")
+    TopPanel {
+        Text("Sail servo", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+            modifier = Modifier.padding(bottom = 8.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Wrangler.Surface)
+            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
         Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
             val pal = LocalWranglerPalette.current   // read here: a Canvas draws outside composition
             Canvas(
@@ -127,16 +136,16 @@ fun ServoDial(sail: Sail?, servoPresent: Boolean?, enabled: Boolean, onSet: (Int
                 val arcTopLeft = Offset(g.cx - g.r, g.cy - g.r)
                 val arcSize = Size(g.r * 2, g.r * 2)
                 // Track, then the filled part from the 0° end to the position.
-                drawArc(pal.cardBorder, ARC_START, TRAVEL_DEG.toFloat(), false, arcTopLeft, arcSize,
+                drawArc(pal.cardBorder, ARC_START, SERVO_TRAVEL_DEG.toFloat(), false, arcTopLeft, arcSize,
                     style = Stroke(stroke, cap = StrokeCap.Round))
-                val v = shown?.toFloat()?.coerceIn(0f, 180f)?.let { it * TRAVEL_DEG / 180f }   // real degrees
+                val v = shown?.toFloat()?.coerceIn(0f, 180f)?.let { it * SERVO_TRAVEL_DEG / 180f }   // real degrees
                 val ink = if (usable) pal.primary else pal.textMuted
                 if (v != null && v > 0f) {
                     drawArc(ink.copy(alpha = 0.35f), ARC_START, v, false, arcTopLeft, arcSize,
                         style = Stroke(stroke, cap = StrokeCap.Round))
                 }
                 // Ticks every 45° of real travel, just inside the track.
-                for (t in 0..TRAVEL_DEG step 45) {
+                for (t in 0..SERVO_TRAVEL_DEG step 45) {
                     val a = Math.toRadians(ARC_START + t.toDouble())
                     val r1 = g.r - stroke / 2 - 4.dp.toPx()
                     val r2 = r1 - 6.dp.toPx()
@@ -153,31 +162,36 @@ fun ServoDial(sail: Sail?, servoPresent: Boolean?, enabled: Boolean, onSet: (Int
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(bottom = 2.dp)) {
-                Text(shown?.let { "${(it * TRAVEL_DEG / 180).roundToInt()}°" } ?: "—", fontSize = 34.sp,
+                Text(shown?.let { "${(it * SERVO_TRAVEL_DEG / 180).roundToInt()}°" } ?: "—", fontSize = 34.sp,
                     fontWeight = FontWeight.Bold, color = Wrangler.Ink)
-                Muted("of $TRAVEL_DEG° travel")
+                Muted("of $SERVO_TRAVEL_DEG° travel")
             }
         }
         androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
             Muted("0°")
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-            Muted("$TRAVEL_DEG°")
+            Muted("$SERVO_TRAVEL_DEG°")
         }
-        Muted(when {
+        }
+        val onGreen = Color.White.copy(alpha = 0.85f)
+        Text(when {
             servoPresent == false -> "This turtle has no servo fitted (servo_present is off)."
             sweeping -> "A luff sweep is moving the servo — wait for it to finish."
             !enabled -> "Commands are unavailable on this link."
             (sail?.manualHoldS ?: 0) > 0 -> "Hand control — the autopilot takes the sail back in ${sail!!.manualHoldS} s."
             sail?.servoPosDeg != null -> "The autopilot has the sail. Slide along the arc to take it by hand for 60 s."
             else -> "Slide along the arc to move the servo from one end stop to the other."
-        })
-        sail?.sailDeg?.let { Field("Sail angle (encoder)", Format.degrees(it)) }
+        }, color = onGreen, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+        sail?.sailDeg?.let {
+            Text("Sail angle (encoder): ${Format.degrees(it)}", color = Color.White,
+                fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        }
     }
 }
 
-/** Arc geometry shared by drawing and touch: a [TRAVEL_DEG] arc open at the bottom. */
+/** Arc geometry shared by drawing and touch: a [SERVO_TRAVEL_DEG] arc open at the bottom. */
 private class DialGeometry(val cx: Float, val cy: Float, val r: Float, val band: Float, val slop: Float) {
-    /** Real degrees along the arc from its 0° end (above [TRAVEL_DEG]: the gap at the bottom). */
+    /** Real degrees along the arc from its 0° end (above [SERVO_TRAVEL_DEG]: the gap at the bottom). */
     private fun along(p: Offset): Double {
         val a = Math.toDegrees(atan2((p.y - cy).toDouble(), (p.x - cx).toDouble()))
         return ((a - ARC_START) % 360 + 360) % 360
@@ -187,18 +201,18 @@ private class DialGeometry(val cx: Float, val cy: Float, val r: Float, val band:
     fun onBand(p: Offset): Boolean {
         val d = hypot(p.x - cx, p.y - cy)
         val t = along(p)
-        return d in (r - band / 2 - slop)..(r + band / 2 + slop) && (t <= TRAVEL_DEG + 20 || t >= 340)
+        return d in (r - band / 2 - slop)..(r + band / 2 + slop) && (t <= SERVO_TRAVEL_DEG + 20 || t >= 340)
     }
 
     /** Command degrees, 0..180 over the arc; the gap at the bottom clamps to the nearer end. */
     fun angleAt(p: Offset): Int {
         val t = along(p)
         val real = when {
-            t <= TRAVEL_DEG -> t
-            t < (TRAVEL_DEG + 360) / 2.0 -> TRAVEL_DEG.toDouble()
+            t <= SERVO_TRAVEL_DEG -> t
+            t < (SERVO_TRAVEL_DEG + 360) / 2.0 -> SERVO_TRAVEL_DEG.toDouble()
             else -> 0.0
         }
-        return (real * 180 / TRAVEL_DEG).roundToInt().coerceIn(0, 180)
+        return (real * 180 / SERVO_TRAVEL_DEG).roundToInt().coerceIn(0, 180)
     }
 }
 

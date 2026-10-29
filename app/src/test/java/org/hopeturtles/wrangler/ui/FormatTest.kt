@@ -78,4 +78,11 @@ class FormatTest {
             listOf(0, 1, 20, 21, 40, 41, 61, 80, 81, 100).map { Format.batteryBands(it) })
         assertNull(Format.batteryBands(null))
     }
+
+    @Test fun duration() {
+        assertEquals("45 s", Format.duration(45_000))
+        assertEquals("2 min", Format.duration(120_000))
+        assertEquals("2 min 16 s", Format.duration(136_400))
+        assertEquals("1 h 5 min", Format.duration(3_900_000))
+    }
 }

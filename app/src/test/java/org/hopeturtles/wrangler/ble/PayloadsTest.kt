@@ -106,6 +106,12 @@ class PayloadsTest {
         assertArrayEquals(hex("b4"), Payloads.servoAngle(200))
     }
 
+    @Test fun bench_settings() {
+        assertArrayEquals(hex("43008813"), Payloads.benchSettings(67, 5000))   // 10° of 270, 5 s
+        assertArrayEquals(hex("0100c800"), Payloads.benchSettings(0, 50))      // clamped
+        assertArrayEquals(hex("08071027"), Payloads.benchSettings(9999, 99_999))
+    }
+
     @Test fun power_test() {
         assertArrayEquals(hex("3c03"), Payloads.powerTest(60, 3))
         assertArrayEquals(hex("1401"), Payloads.powerTest(5, 0))       // clamped to 20 s, 1 round

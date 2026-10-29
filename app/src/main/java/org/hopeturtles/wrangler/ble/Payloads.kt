@@ -118,6 +118,11 @@ object Payloads {
         return BenchSweep(wind, alt, conf)
     }
 
+    /** SERVO_BENCH_SWEEP settings `<HH>` (turtleOS 2.6.5): step in tenths of a
+     *  degree on the 0..180 full-travel scale (1–1800), hold per position in ms (200–10000). */
+    fun benchSettings(stepX10: Int, holdMs: Int): ByteArray =
+        le(4).putShort(stepX10.coerceIn(1, 1800).toShort()).putShort(holdMs.coerceIn(200, 10_000).toShort()).array()
+
     /** BLE_POWER_TEST `<BB>` seconds per block (20–255), rounds (1–10). */
     fun powerTest(blockS: Int, rounds: Int): ByteArray =
         byteArrayOf(blockS.coerceIn(20, 255).toByte(), rounds.coerceIn(1, 10).toByte())

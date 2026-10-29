@@ -116,7 +116,11 @@ class CommandClient(private val link: TurtleConnection) {
         else final?.complete(v)
     }
 
-    suspend fun send(opcode: Int, payload: ByteArray = ByteArray(0)): CommandResult = mutex.withLock {
+    /** [progressTimeoutMs]: how long to wait after IN_PROGRESS (a bench sweep with
+     *  settings passes its own length; contract rule 6). */
+    suspend fun send(
+        opcode: Int, payload: ByteArray = ByteArray(0), progressTimeoutMs: Long = 180_000,
+    ): CommandResult = mutex.withLock {
         seq = (seq + 1) and 0xFF
         val mySeq = seq
         waitingSeq = mySeq
@@ -144,7 +148,7 @@ class CommandClient(private val link: TurtleConnection) {
         }
         if (result == null && started.isCompleted) {
             _progress.value = opcode
-            result = withTimeoutOrNull(180_000) { done.await() }
+            result = withTimeoutOrNull(progressTimeoutMs) { done.await() }
             _progress.value = null
         }
         waitingSeq = -1

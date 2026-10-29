@@ -39,12 +39,15 @@ import org.hopeturtles.wrangler.ui.JourneyReviewScreen
 import org.hopeturtles.wrangler.ui.LiveMapScreen
 import org.hopeturtles.wrangler.ui.MapPickerScreen
 import org.hopeturtles.wrangler.ui.PowerTestUi
+import org.hopeturtles.wrangler.ui.FIND_WIND
 import org.hopeturtles.wrangler.ui.RunCommand
 import org.hopeturtles.wrangler.ui.Format
 import org.hopeturtles.wrangler.ui.Tab
 import org.hopeturtles.wrangler.ui.TurtleHome
 import org.hopeturtles.wrangler.ble.LatLon
 import org.hopeturtles.wrangler.ble.LinkState
+import org.hopeturtles.wrangler.ble.Op
+import org.hopeturtles.wrangler.ble.Payloads
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -271,6 +274,10 @@ private fun Main(vm: WranglerViewModel) {
             onSecureMode = vm::setSecureMode,
             powerTest = PowerTestUi(powerTest, powerTestUntil, onRun = vm::runPowerTest,
                 onRead = { vm.readPowerTest() }),
+            findWind = { stepX10, holdMs, timeoutMs, onResult ->
+                vm.command(FIND_WIND, Op.SERVO_BENCH_SWEEP, Payloads.benchSettings(stepX10, holdMs),
+                    progressTimeoutMs = timeoutMs, onResult = onResult)
+            },
             onPair = vm::pair,
             onDisconnect = vm::disconnect,
             onForget = vm::forgetTurtle,

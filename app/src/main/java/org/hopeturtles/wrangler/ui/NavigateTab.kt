@@ -60,7 +60,6 @@ fun NavigateTab(
     run: RunCommand,
     say: (String, Boolean) -> Unit,
     onPickOnMap: () -> Unit,
-    onServo: (Int) -> Unit,
     trail: List<LatLon>,
     journeys: List<JourneyRecord>,
     stamps: List<StampEntry>,
@@ -87,7 +86,6 @@ fun NavigateTab(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             NoticeCard(notice, busy)
             if (!live) Muted("Not live — values are the last ones received.")
-            ServoDial(tel.sail, tel.status?.servoPresent, canCommand, onServo)
             CourseCard(tel)
             DestinationCard(tel, here, enabled, onPickOnMap, onAsk = { ask = it })
             if (!canCommand) Muted("Commands are unavailable on this link (see Diagnostics).")

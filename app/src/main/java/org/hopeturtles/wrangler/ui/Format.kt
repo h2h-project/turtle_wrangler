@@ -23,6 +23,16 @@ object Format {
     /** "247°" */
     fun degrees(deg: Double?): String? = deg?.let { "${it.roundToInt() % 360}°" }
 
+    /** "45 s", "2 min 16 s", "1 h 5 min" — how long something takes. */
+    fun duration(ms: Long): String {
+        val s = (ms + 500) / 1000
+        return when {
+            s < 60 -> "$s s"
+            s < 3600 -> "${s / 60} min" + if (s % 60 != 0L) " ${s % 60} s" else ""
+            else -> "${s / 3600} h" + if (s % 3600 / 60 != 0L) " ${s % 3600 / 60} min" else ""
+        }
+    }
+
     /** "SW 247°" — the waiting-screen style. */
     fun heading(deg: Double?): String? = deg?.let { "${compassLetters(it)} ${it.roundToInt() % 360}°" }
 

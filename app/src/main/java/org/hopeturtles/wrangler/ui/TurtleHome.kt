@@ -73,6 +73,7 @@ fun TurtleHome(
     onSetClock: () -> Unit,
     onSecureMode: (Boolean) -> Unit,
     powerTest: PowerTestUi,
+    findWind: FindWind,
     onPair: () -> Unit,
     onDisconnect: () -> Unit,
     onForget: () -> Boolean,
@@ -133,7 +134,7 @@ fun TurtleHome(
                 Tab.NAVIGATE -> NavigateTab(
                     tel, live, canCommand = state is LinkState.Ready && !state.readOnly,
                     busy = busy, notice = notice, run = run, say = say, onPickOnMap = onPickOnMap,
-                    onServo = onServo, trail = trail, journeys = journeys, stamps = stampLog,
+                    trail = trail, journeys = journeys, stamps = stampLog,
                     onOpenMap = onOpenMap, onStartJourney = onStartJourney, onEndJourney = onEndJourney,
                     onReviewJourney = onReviewJourney,
                     setupOpen = journeySetup, onSetupOpen = onJourneySetup,
@@ -146,7 +147,7 @@ fun TurtleHome(
                 Tab.DIAGNOSTICS -> DiagnosticsTab(
                     state, tel, bondState, notice, busy, run = run, say = say,
                     onPair = onPair, onSetClock = onSetClock, onSecureMode = onSecureMode, powerTest = powerTest,
-                    onDisconnect = onDisconnect,
+                    onServo = onServo, findWind = findWind, onDisconnect = onDisconnect,
                 )
             }
             // Over the tabs, so they don't jump when it slides away.

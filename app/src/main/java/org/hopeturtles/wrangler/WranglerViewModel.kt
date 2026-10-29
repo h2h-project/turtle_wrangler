@@ -353,7 +353,8 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
     /** [quiet]: a read the user didn't ask for (e.g. Settings fetching the
      *  SSID) — no notices unless it fails for want of pairing. */
     fun command(label: String, opcode: Int, payload: ByteArray = ByteArray(0),
-                quiet: Boolean = false, onResult: (CommandResult) -> Unit = {}) {
+                quiet: Boolean = false, progressTimeoutMs: Long = 180_000,
+                onResult: (CommandResult) -> Unit = {}) {
         val c = client ?: return
         if (_busy.value != null) return
         _busy.value = label                      // before launch: a double-tap can't send twice
@@ -366,7 +367,7 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         if (ends) link?.expectEnd()
         viewModelScope.launch {
             if (!quiet) _notice.value = Notice("$label…", true)
-            val r = try { c.send(opcode, payload) } finally { _busy.value = null }
+            val r = try { c.send(opcode, payload, progressTimeoutMs) } finally { _busy.value = null }
             if (ends && !r.code.ok && link?.state?.value is LinkState.Ready) link.expectEnd(false)
             if (!quiet || r.code == ResultCode.NOT_BONDED) _notice.value = Notice("$label: ${r.message}", r.code.ok)
             if (r.code == ResultCode.NOT_BONDED) pair()
