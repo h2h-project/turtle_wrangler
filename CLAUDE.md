@@ -79,9 +79,17 @@ docs/bluetooth_strategy.md staying linked: beacon, reconnect, timeouts, power-te
   from connect to disconnect. Numbers and reasons:
   `docs/bluetooth_strategy.md`.
 - **Every command shows its outcome.** `ResultCode.message` is the one
-  place error wording lives. On `NOT_BONDED`, start pairing and explain
-  that the code is on the turtle's Bluetooth screen, which is the only
-  place the turtle accepts pairing.
+  place error wording lives. On `NOT_BONDED`, start pairing **once**
+  (`WranglerViewModel.sendBonded`): explain that the code is on the
+  turtle's screen, wait for the bond, then send the command once more.
+  Never call `createBond()` while a pairing is in progress (it restarts
+  Android's dialog); commands sent meanwhile wait for it. turtleOS 2.7
+  shows the code over any screen for a phone that connected in the
+  wrangle window; a beacon link needs the turtle's Bluetooth screen.
+- **Sail calibration is the turtle's** (`SAIL_CALIBRATE`, turtleOS 2.7.3):
+  `ui/CalibrationCard.kt` shows the step in `Sail.calState` rather than
+  keeping its own, and anything else that moves the sail is disabled while
+  `Sail.calibrating`.
 - **"Here" means the turtle's position**, never the phone's
   (`DEST_SET_HERE`, journeys). Say so in the UI.
 - **Ask before changing where the turtle goes.** Destination and journey

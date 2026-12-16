@@ -135,6 +135,26 @@ class TurtleCodecTest {
         near(180.0, s.servoPosDeg); assertEquals(42, s.manualHoldS)
         val never = TurtleCodec.sail(hex("4001ffff00ffffff00"))!!
         assertNull(never.servoPosDeg); assertEquals(0, never.manualHoldS)
+        assertNull(s.offsetDeg); assertNull(s.calState); assertEquals(false, s.calibrating)                                  // 9-byte (pre-2.7.3) firmware
+    }
+
+    @Test fun sail_with_calibration() {
+        // struct.pack("<HHBBHBhIBH", 3150, 0xFFFF, 0, 0xFF, 900, 0, -90, 1765900000, 2, 540)
+        val s = TurtleCodec.sail(hex("4e0cffff00ff840300a6ffe07e4169021c02"))!!
+        near(315.0, s.sailDeg); near(90.0, s.servoPosDeg); assertEquals(0, s.manualHoldS)
+        assertEquals(-90, s.offsetDeg); assertEquals(1765900000L, s.calAt)
+        assertEquals(CalState.CENTRED, s.calState); assertEquals(540, s.calHoldS)
+        assertEquals(true, s.calibrating)
+    }
+
+    @Test fun sail_facing() {
+        val nav = TurtleCodec.nav(hex("a909280275100000ff7f040200f4ff"))         // heading 247.3
+        val s = Sail(150.0, null, SweepState.IDLE, null, offsetDeg = -90, calAt = 1765900000, calState = CalState.IDLE)
+        near(37.3, TurtleTelemetry(nav = nav, sail = s).sailFacingDeg)
+        near(37.3, TurtleTelemetry(nav = nav, sail = s.copy(calAt = 1)).sailFacingDeg)     // clock wasn't set
+        assertNull(TurtleTelemetry(nav = nav, sail = s.copy(calAt = 0)).sailFacingDeg)     // never calibrated
+        assertNull(TurtleTelemetry(nav = nav, sail = s.copy(calAt = null)).sailFacingDeg)  // older firmware
+        assertNull(TurtleTelemetry(sail = s).sailFacingDeg)                                // no heading
     }
 
     @Test fun power() {

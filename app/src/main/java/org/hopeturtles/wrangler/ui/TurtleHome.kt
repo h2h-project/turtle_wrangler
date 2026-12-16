@@ -108,15 +108,11 @@ fun TurtleHome(
                     onStatusClick = if (state is LinkState.Disconnected) onDisconnect else null,
                     connected = state is LinkState.Ready, settingsOpen = settingsOpen,
                     subtitle = if (settingsOpen) "Settings" else tab.label,
-                    // The turtle goes home: from any other section (or Settings) back to
-                    // the Dashboard; on the Dashboard it opens the helm.
-                    onLogo = {
-                        if (settingsOpen || tab != Tab.DASHBOARD) {
-                            helmOpen = false; onSettings(false); onTab(Tab.DASHBOARD)
-                        } else if (canOpenHelm) helmOpen = !helmOpen
-                    },
+                    // The turtle and the section name open the helm, from any section or Settings.
+                    onLogo = { if (canOpenHelm) helmOpen = !helmOpen },
+                    onTitle = { helmOpen = false; onSettings(false); onTab(Tab.DIAGNOSTICS) },
                     linkDot = when (state) {
-                        is LinkState.Ready -> LinkDot.CONNECTED
+                        is LinkState.Ready -> if (live) LinkDot.LIVE else LinkDot.CONNECTED
                         is LinkState.Disconnected -> LinkDot.OFF
                         else -> LinkDot.CONNECTING
                     })

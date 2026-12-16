@@ -227,8 +227,7 @@ private fun HeadingCard(tel: TurtleTelemetry, onMap: () -> Unit, faded: Boolean)
                 }
 
                 // Sail: a grey bar straddling the centre, at heading + sail angle.
-                // Assumes encoder 0° is the sail along the hull (the contract
-                // gives the AS5600 angle relative to the boat, zero unstated).
+                // 0° is the sail facing the bow, once calibrated (Diagnostics).
                 if (heading != null && sail != null) {
                     val len = r * 0.62f
                     drawLine(pal.textMuted.copy(alpha = 0.75f), at(heading + sail, len),

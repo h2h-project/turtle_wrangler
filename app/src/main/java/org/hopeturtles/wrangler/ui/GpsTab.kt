@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
 import org.hopeturtles.wrangler.ble.StampOk
 import org.hopeturtles.wrangler.ui.theme.Brand
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -79,26 +81,26 @@ fun GpsTab(
     fun setMode(m: TelemetryMode, label: String) =
         run(label, Op.TELEMETRY_SET_MODE, byteArrayOf(m.ordinal.toByte())) {}
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        NoticeCard(notice, busy)
-        if (!live) Muted("Not live — values are the last ones received.")
-        StampCard(tel, enabled, onStamp, onToManual = { ask = GpsAsk.TO_MANUAL }, onSetClock)
-        ShoreCard(tel)
-        LogCard(log)
-        ModeCard(st, enabled, onMode = { m ->
-            when (m) {
-                TelemetryMode.OFF -> ask = GpsAsk.MODE_OFF
-                TelemetryMode.AUTO -> setMode(m, "Logging: auto")
-                else -> setMode(m, "Logging: manual")
-            }
-        })
-        GpsModuleCard(st, enabled, onGps = { on ->
-            if (on) run("GPS on", Op.GPS_SET_ENABLED, byteArrayOf(1)) {} else ask = GpsAsk.GPS_OFF
-        })
-        if (!canCommand) Muted("Commands are unavailable on this link (see Diagnostics).")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        // Hangs from the top bar, edge to edge; everything else is inset below it.
+        StampPanel(tel, enabled, onStamp, onToManual = { ask = GpsAsk.TO_MANUAL }, onSetClock)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            NoticeCard(notice, busy)
+            if (!live) Muted("Not live — values are the last ones received.")
+            ShoreCard(tel)
+            LogCard(log)
+            ModeCard(st, enabled, onMode = { m ->
+                when (m) {
+                    TelemetryMode.OFF -> ask = GpsAsk.MODE_OFF
+                    TelemetryMode.AUTO -> setMode(m, "Logging: auto")
+                    else -> setMode(m, "Logging: manual")
+                }
+            })
+            GpsModuleCard(st, enabled, onGps = { on ->
+                if (on) run("GPS on", Op.GPS_SET_ENABLED, byteArrayOf(1)) {} else ask = GpsAsk.GPS_OFF
+            })
+            if (!canCommand) Muted("Commands are unavailable on this link (see Diagnostics).")
+        }
     }
 
     when (ask) {
@@ -131,50 +133,61 @@ fun GpsTab(
 
 // ------------------------------------------------------------------- stamp
 
+/**
+ * The green panel at the top of the GPS tab: the turtle's fix (and what's
+ * stopping a stamp, if anything) on a light frame, as the servo dial is in
+ * Diagnostics, with the Stamp button on the green below it.
+ */
 @Composable
-private fun StampCard(
+private fun StampPanel(
     tel: TurtleTelemetry, enabled: Boolean, onStamp: (onDone: (StampOk?) -> Unit) -> Unit,
     onToManual: () -> Unit, onSetClock: () -> Unit,
 ) {
     val p = tel.position
     val st = tel.status
     val stale = Format.fixStale(p)
-    WCard {
-        CardLabel("Stamp the turtle's position")
-        Text(
-            Format.latLon(p?.lat, p?.lon) ?: "No fix",
-            color = if (stale) Wrangler.TextMuted else Wrangler.Ink,
-            fontWeight = FontWeight.Bold, fontSize = 18.sp,
-        )
-        Field("Satellites", p?.sats?.toString())
-        Field("Fix age", p?.fixAgeS?.let { "$it s" })
-        Muted("The turtle's own GPS — never this phone's location.")
-        Spacer(Modifier.height(12.dp))
-        if (st != null && !st.rtcSynced) {
-            // A stamp needs a timestamp: without a set clock the turtle refuses it.
-            Text("The turtle's clock isn't set, so it will refuse stamps.", color = Wrangler.PinkDark,
-                fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Spacer(Modifier.height(6.dp))
-            SetClockButton(enabled, onSetClock)
-            Spacer(Modifier.height(12.dp))
-        }
-        when {
-            st == null -> Muted("Waiting for the turtle's status…")
-            st.telemetryMode == TelemetryMode.MANUAL -> {
-                StampButton(enabled, onStamp)
+    val manual = st?.telemetryMode == TelemetryMode.MANUAL
+    TopPanel {
+        Text("Stamp the turtle's position", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+            modifier = Modifier.padding(bottom = 8.dp))
+        Column(Modifier.fillMaxWidth().background(Wrangler.Surface, RoundedCornerShape(10.dp)).padding(12.dp)) {
+            Text(
+                Format.latLon(p?.lat, p?.lon) ?: "No fix",
+                color = if (stale) Wrangler.TextMuted else Wrangler.Ink,
+                fontWeight = FontWeight.Bold, fontSize = 18.sp,
+            )
+            Field("Satellites", p?.sats?.toString())
+            Field("Fix age", p?.fixAgeS?.let { "$it s" })
+            if (manual) Field("Logged this boot", st.stampsSession?.toString())
+            Muted("The turtle's own GPS — never this phone's location.")
+            if (st != null && !st.rtcSynced) {
+                // A stamp needs a timestamp: without a set clock the turtle refuses it.
+                Spacer(Modifier.height(12.dp))
+                Text("The turtle's clock isn't set, so it will refuse stamps.", color = Wrangler.PinkDark,
+                    fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Spacer(Modifier.height(6.dp))
-                Muted(when {
-                    !st.gpsEnabled -> "GPS is off — stamps record sensor values and time only."
-                    p?.hasFix != true -> "No fix — a stamp records sensor values and time only."
-                    else -> "One tap, one stamp."
-                })
-                Field("Logged this boot", st.stampsSession?.toString())
+                SetClockButton(enabled, onSetClock)
             }
-            else -> {
+            if (st != null && !manual) {
+                Spacer(Modifier.height(12.dp))
                 Muted("The turtle is in ${modeWord(st.telemetryMode)} logging mode. Stamps need manual mode.")
                 Spacer(Modifier.height(6.dp))
                 GreenOutlineButton("Switch to manual to take stamps", onToManual, enabled = enabled)
             }
+        }
+        if (manual) {
+            Spacer(Modifier.height(12.dp))
+            StampButton(enabled, onStamp)
+        }
+        val hint = when {
+            st == null -> "Waiting for the turtle's status…"
+            !manual -> null
+            !st.gpsEnabled -> "GPS is off — stamps record sensor values and time only."
+            p?.hasFix != true -> "No fix — a stamp records sensor values and time only."
+            else -> "One tap, one stamp."
+        }
+        hint?.let {
+            Text(it, color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
@@ -182,7 +195,7 @@ private fun StampCard(
 private enum class StampPhase { IDLE, LOGGING, LOGGED, LOGGED_NO_FIX }
 
 /**
- * The big Stamp button: flashes pink on the tap and spins while the turtle
+ * The big Stamp button, on the green panel: fuchsia, flashes pink on the tap and spins while the turtle
  * records, then shows a check mark once the turtle confirms the stamp
  * (OK from GPS_STAMP), and goes back to "Stamp position". A refused stamp
  * goes straight back; the notice says why.
@@ -197,10 +210,13 @@ private fun StampButton(enabled: Boolean, onStamp: (onDone: (StampOk?) -> Unit) 
         }
     }
     val idle = phase == StampPhase.IDLE
-    // Pink is the same in both themes, so the text on it is the fixed dark green.
-    val container by animateColorAsState(
-        if (phase == StampPhase.LOGGING) Wrangler.Pink else Wrangler.Primary, tween(120), label = "stamp")
-    val content = if (phase == StampPhase.LOGGING) Brand.Dark else Color.White
+    // Pink and white are the same in both themes, so the text on them is the fixed dark green.
+    val container by animateColorAsState(when (phase) {
+        StampPhase.IDLE -> Wrangler.Fuchsia
+        StampPhase.LOGGING -> Wrangler.Pink
+        else -> Color.White
+    }, tween(120), label = "stamp")
+    val content = if (idle) Color.White else Brand.Dark
     Button(
         onClick = {
             phase = StampPhase.LOGGING
@@ -217,8 +233,8 @@ private fun StampButton(enabled: Boolean, onStamp: (onDone: (StampOk?) -> Unit) 
         modifier = Modifier.fillMaxWidth().height(72.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = container, contentColor = content,
-            disabledContainerColor = if (idle) Wrangler.Light else container,
-            disabledContentColor = if (idle) Wrangler.Ink else content,
+            disabledContainerColor = if (idle) Color.White.copy(alpha = 0.15f) else container,
+            disabledContentColor = if (idle) Color.White.copy(alpha = 0.6f) else content,
         ),
     ) {
         val label = when (phase) {

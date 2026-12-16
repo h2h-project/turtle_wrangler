@@ -55,6 +55,23 @@ class PayloadsTest {
         assertArrayEquals(hex("b6fe"), Payloads.tzOffset(-330))
     }
 
+    @Test fun sail_calibration() {
+        assertEquals(0.7, Payloads.calRepeat(hex("0700"))!!, 1e-9)        // struct.pack("<h", 7)
+        assertNull(Payloads.calRepeat(hex("ff7f")))
+        assertEquals(-123, Payloads.calOffset(hex("85ff")))
+        assertNull(Payloads.calOffset(hex("ff7f")))
+        // struct.pack("<hhh", 290, -289, -10)
+        val s = Payloads.calSwing(hex("2201dffef6ff"))!!
+        assertEquals(29.0, s.plusDeg!!, 1e-9); assertEquals(-28.9, s.minusDeg!!, 1e-9); assertEquals(-1.0, s.backDeg!!, 1e-9)
+        assertNull(s.problem)
+        assertNull(SwingCheck(-30.0, 30.0, 1.0).problem)                  // sensor the other way up
+        assertEquals(SwingProblem.NOT_SETTLED, SwingCheck(30.0, null, null).problem)
+        assertEquals(SwingProblem.NOT_FOLLOWING, SwingCheck(0.2, -0.1, 0.0).problem)
+        assertEquals(SwingProblem.NOT_FOLLOWING, SwingCheck(30.0, 28.0, 0.0).problem)
+        assertEquals(SwingProblem.WRONG_DISTANCE, SwingCheck(30.0, -12.0, 0.0).problem)
+        assertEquals(SwingProblem.NOT_BACK, SwingCheck(30.0, -30.0, 6.0).problem)
+    }
+
     @Test fun wifi_credentials() {
         // <B> ssid_len, ssid, password — "Home" / "pw1"
         assertArrayEquals(hex("04486f6d65707731"), Payloads.wifiCredentials(" Home ", "pw1"))

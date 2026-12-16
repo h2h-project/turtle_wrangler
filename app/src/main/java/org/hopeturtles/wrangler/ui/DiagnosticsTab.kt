@@ -33,14 +33,11 @@ import org.hopeturtles.wrangler.ui.theme.Wrangler
 
 private const val NAV_SWEEP = "Nav sweep"
 
-/** "Set north here" waiting for a yes: offset now → offset after, at this heading. */
-private data class NorthAsk(val from: Int, val to: Int, val headingDeg: Double)
-
 /**
  * Diagnostics (app plan Phase 5): the sail servo dial in the green panel at
  * the top, then sensor health, navigation and the shore link, the
  * wind-finder (Find the Wind with its sweep settings, and the autopilot's
- * own sweep), compass calibration, the turtle clock and secure mode, then
+ * own sweep), the guided bow and sail calibration, the turtle clock and secure mode, then
  * the link, the Bluetooth power test and Device Information.
  */
 @Composable
@@ -62,7 +59,6 @@ fun DiagnosticsTab(
 ) {
     val canCommand = state is LinkState.Ready && !state.readOnly
     val enabled = canCommand && busy == null
-    var askNorth by remember { mutableStateOf<NorthAsk?>(null) }
     var navWind by remember { mutableStateOf<String?>(null) }
 
     fun navSweep() = run(NAV_SWEEP, Op.NAV_LUFF_SWEEP, ByteArray(0)) { r ->
@@ -80,13 +76,11 @@ fun DiagnosticsTab(
         }
     }
 
-    fun setOffset(deg: Int, label: String) = run(label, Op.COMPASS_SET_OFFSET, Payloads.compassOffset(deg)) { r ->
-        if (r.code.ok) say("Compass offset is now $deg°.", true)
-    }
-
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         // Hangs from the top bar, edge to edge; everything else is inset below it.
-        ServoDial(tel.sail, tel.status?.servoPresent, canCommand, onServo)
+        ServoDial(tel.sail, tel.status?.servoPresent, canCommand, onServo, facingDeg = tel.sailFacingDeg) {
+            ActionButton(canCommand, busy, run, say)
+        }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state is LinkState.Disconnected) {
                 WCard {
@@ -113,14 +107,8 @@ fun DiagnosticsTab(
                     }
                 }
             })
-            WindFinderPanel(tel, enabled, busy, navWind, findWind, say, onNavSweep = ::navSweep)
-            CompassCard(tel, enabled, onNorth = {
-                val o = tel.nav?.compassOffsetDeg
-                val h = tel.nav?.headingDeg
-                if (o != null && h != null) askNorth = NorthAsk(o, Payloads.northOffset(o, h), h)
-            }, onNudge = { d ->
-                tel.nav?.compassOffsetDeg?.let { setOffset(it + d, "Compass offset") }
-            }, onReset = { setOffset(0, "Compass offset reset") })
+            WindFinderPanel(tel, enabled && tel.sail?.calibrating != true, busy, navWind, findWind, say, onNavSweep = ::navSweep)
+            CalibrationCard(tel, enabled, run, say)
             ClockCard(tel, enabled = enabled, onSetClock)
             SecureModeCard(tel, enabled = enabled, onSecureMode)
             LinkCard(tel, bondState)
@@ -129,18 +117,6 @@ fun DiagnosticsTab(
             if (canCommand && bondState != BluetoothDevice.BOND_BONDED) GreenOutlineButton("Pair with this turtle", onPair)
             GreenOutlineButton(if (state is LinkState.Disconnected) "Back to scan" else "Disconnect", onDisconnect)
         }
-    }
-
-    askNorth?.let { n ->
-        ConfirmDialog(
-            title = "Set north here?",
-            body = "The turtle's bow must point at true north now (not magnetic north). Its heading " +
-                "reads %.0f°; the compass offset changes from ${n.from}° to ${n.to}° so it reads 0°. "
-                    .format(n.headingDeg) + "The autopilot steers by this heading.",
-            confirm = "Set north",
-            onConfirm = { setOffset(n.to, "Compass: north here") },
-            onDismiss = { askNorth = null },
-        )
     }
 }
 
@@ -193,39 +169,6 @@ private fun NavigationCard(tel: TurtleTelemetry, enabled: Boolean, onApi: () -> 
         Field("hopeturtles.org", s?.let { if (it.apiOk) "OK" else "Not reached" })
         Spacer(Modifier.height(8.dp))
         GreenOutlineButton("Test hopeturtles.org link", onApi, enabled = enabled)
-    }
-}
-
-@Composable
-private fun CompassCard(
-    tel: TurtleTelemetry, enabled: Boolean,
-    onNorth: () -> Unit, onNudge: (Int) -> Unit, onReset: () -> Unit,
-) {
-    val nav = tel.nav
-    val offset = nav?.compassOffsetDeg
-    WCard {
-        CardLabel("Compass")
-        Field("Heading", nav?.headingDeg?.let { "%.0f°".format(it) })
-        Field("Offset", offset?.let { "$it°" })
-        Field("Raw magnetometer", if (offset != null && nav.headingDeg != null)
-            "%.0f°".format(((nav.headingDeg - offset) % 360 + 360) % 360) else null)
-        if (tel.status?.magPresent == false) Muted("No compass found on this turtle.")
-        if (nav != null && offset == null) {
-            Muted("This turtle's firmware doesn't report its compass offset. Update turtleOS to calibrate here.")
-        }
-        val can = enabled && offset != null && nav.headingDeg != null
-        Spacer(Modifier.height(8.dp))
-        GreenOutlineButton("The bow points at true north now", onNorth, enabled = can)
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(-5, -1, 1, 5).forEach { d ->
-                GreenOutlineButton(if (d > 0) "+$d°" else "$d°", { onNudge(d) },
-                    enabled = can && offset + d in -180..180, modifier = Modifier.weight(1f))
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        GreenOutlineButton("Reset offset to 0°", onReset, enabled = can && offset != 0)
-        Muted("The offset is added to the magnetometer's heading so 0° is true north.")
     }
 }
 

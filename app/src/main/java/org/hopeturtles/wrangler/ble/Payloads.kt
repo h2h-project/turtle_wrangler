@@ -95,6 +95,28 @@ object Payloads {
         return o
     }
 
+    // SAIL_CALIBRATE `<B>` steps.
+    const val CAL_END = 0
+    const val CAL_CENTRE = 1
+    const val CAL_ZERO = 2
+    const val CAL_SWING = 3
+
+    /** CAL_CENTRE OK → `<h>` × 10: how far apart two arrivals at centre were; null = the sensor didn't settle. */
+    fun calRepeat(p: ByteArray): Double? = if (p.size < 2) null else calX10(rd(p).short)
+
+    /** CAL_ZERO OK → `<h>` the saved sail_offset_deg; null = the sensor didn't settle, nothing saved. */
+    fun calOffset(p: ByteArray): Int? =
+        if (p.size < 2) null else rd(p).short.toInt().let { if (it == 0x7FFF) null else it }
+
+    /** CAL_SWING OK → `<hhh>` sail angle × 10 at +30°, −30° and back at centre. */
+    fun calSwing(p: ByteArray): SwingCheck? {
+        if (p.size < 6) return null
+        val b = rd(p)
+        return SwingCheck(calX10(b.short), calX10(b.short), calX10(b.short))
+    }
+
+    private fun calX10(v: Short): Double? = if (v.toInt() == 0x7FFF) null else v / 10.0
+
     /** NAV_LUFF_SWEEP OK → `<H>` wind × 10; null = `0xFFFF`, the sweep ended without a wind angle. */
     fun sweepWind(p: ByteArray): Double? {
         if (p.size < 2) return null
@@ -209,6 +231,23 @@ data class PowerTest(
 ) {
     /** The radio on but silent: what each advertising row is compared with. */
     val silent: PowerRow? get() = rows.firstOrNull { it.mode == PowerMode.SILENT }
+}
+
+enum class SwingProblem { NOT_SETTLED, NOT_FOLLOWING, WRONG_DISTANCE, NOT_BACK }
+
+/** The calibration's check swing: the sail sensor with the servo 30° each side of centre, then back. */
+data class SwingCheck(val plusDeg: Double?, val minusDeg: Double?, val backDeg: Double?) {
+    val problem: SwingProblem? get() {
+        if (plusDeg == null || minusDeg == null || backDeg == null) return SwingProblem.NOT_SETTLED
+        val a = kotlin.math.abs(plusDeg)
+        val b = kotlin.math.abs(minusDeg)
+        return when {
+            a < 5 || b < 5 || (plusDeg > 0) == (minusDeg > 0) -> SwingProblem.NOT_FOLLOWING
+            a !in 22.0..38.0 || b !in 22.0..38.0 -> SwingProblem.WRONG_DISTANCE
+            kotlin.math.abs(backDeg) > 3 -> SwingProblem.NOT_BACK
+            else -> null
+        }
+    }
 }
 
 /** SERVO_BENCH_SWEEP result: the wind angle, the other side's, and how sure (0–100 %). */

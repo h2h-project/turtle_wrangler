@@ -188,6 +188,7 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         client = CommandClient(link)
         _connection.value = link
         _bondState.value = t.device.bondState
+        pairing.value = false
         _notice.value = null
         link.connect()
         // Foreground while linked: the link and its background reconnect
@@ -308,15 +309,54 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         return ok
     }
 
-    /** Start bonding. Android shows its passkey dialog; the code is on the
-     *  turtle's OLED, which only accepts pairing on its Bluetooth screen. */
-    fun pair() {
-        val dev = _connection.value?.device ?: return
+    /** True from our createBond() until Android reports the bond made or failed. */
+    private val pairing = MutableStateFlow(false)
+
+    /**
+     * Start bonding, once. Android shows its passkey dialog; the code is on
+     * the turtle's OLED (turtleOS 2.7 puts it over any screen for a phone
+     * that connected in the wrangle window; a beacon link needs its
+     * Bluetooth screen). A second call while a pairing is in progress does
+     * nothing: calling createBond() again restarts Android's dialog.
+     * Returns true when a pairing is (now) in progress.
+     */
+    fun pair(): Boolean {
+        val dev = _connection.value?.device ?: return false
+        if (pairing.value || dev.bondState == BluetoothDevice.BOND_BONDING) {
+            pairing.value = true
+            return true
+        }
+        if (dev.bondState == BluetoothDevice.BOND_BONDED) return false   // stale bond: TurtleConnection
         _notice.value = Notice(
-            "On the turtle: triple-click to open its Bluetooth screen. " +
-                "Enter the 6-digit code it shows.", true)
+            "Pairing: enter the 6-digit code shown on the turtle's screen. " +
+                "No code? Open its Bluetooth screen.", true)
         val started = dev.createBond()
         Log.i("Wrangler", "createBond -> $started (bondState ${dev.bondState})")
+        if (started) pairing.value = true
+        return started
+    }
+
+    /** Wait for a pairing in progress to end ([PAIR_WAIT_MS] at most); true if bonded. */
+    private suspend fun awaitPairing(): Boolean {
+        if (pairing.value) withTimeoutOrNull(PAIR_WAIT_MS) { pairing.first { !it } }
+        return _bondState.value == BluetoothDevice.BOND_BONDED
+    }
+
+    /**
+     * Send a command; on NOT_BONDED pair once, wait for the bond and send it
+     * once more. A command sent while a pairing is in progress waits for it
+     * rather than collecting NOT_BONDED (and starting another pairing).
+     */
+    private suspend fun sendBonded(
+        c: CommandClient, opcode: Int, payload: ByteArray = ByteArray(0),
+        progressTimeoutMs: Long = 180_000,
+    ): CommandResult {
+        if (pairing.value) awaitPairing()
+        val r = c.send(opcode, payload, progressTimeoutMs)
+        if (r.code != ResultCode.NOT_BONDED || !pair()) return r
+        if (!awaitPairing() || client !== c) return r
+        Log.i("Wrangler", "bonded; sending op 0x%02x again".format(opcode))
+        return c.send(opcode, payload, progressTimeoutMs)
     }
 
     private val bondReceiver = object : BroadcastReceiver() {
@@ -326,9 +366,19 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
             val d: BluetoothDevice? = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
             if (d?.address != dev.address) return
             val state = i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
-            _bondState.value = state
+            _bondState.value = state                  // before [pairing], which awaitPairing() watches
             Log.i("Wrangler", "bond state -> $state")
-            if (state == BluetoothDevice.BOND_BONDED) _notice.value = Notice("Paired.", true)
+            when (state) {
+                BluetoothDevice.BOND_BONDED -> {
+                    pairing.value = false
+                    _notice.value = Notice("Paired.", true)
+                }
+                BluetoothDevice.BOND_NONE -> if (pairing.value) {
+                    pairing.value = false
+                    _notice.value = Notice(
+                        "Pairing didn't finish. Try again and enter the code on the turtle's screen.", false)
+                }
+            }
         }
     }
 
@@ -367,10 +417,9 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         if (ends) link?.expectEnd()
         viewModelScope.launch {
             if (!quiet) _notice.value = Notice("$label…", true)
-            val r = try { c.send(opcode, payload, progressTimeoutMs) } finally { _busy.value = null }
+            val r = try { sendBonded(c, opcode, payload, progressTimeoutMs) } finally { _busy.value = null }
             if (ends && !r.code.ok && link?.state?.value is LinkState.Ready) link.expectEnd(false)
             if (!quiet || r.code == ResultCode.NOT_BONDED) _notice.value = Notice("$label: ${r.message}", r.code.ok)
-            if (r.code == ResultCode.NOT_BONDED) pair()
             onResult(r)
         }
     }
@@ -397,12 +446,11 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 val d = servoWanted ?: break
                 servoWanted = null
-                val r = c.send(Op.SERVO_SET_ANGLE, Payloads.servoAngle(d))
+                val r = sendBonded(c, Op.SERVO_SET_ANGLE, Payloads.servoAngle(d))
                 if (!r.code.ok) {
                     if (r.code == ResultCode.TIMEOUT && servoWanted != null) continue
                     servoWanted = null
                     _notice.value = Notice("Sail servo: ${r.message}", false)
-                    if (r.code == ResultCode.NOT_BONDED) pair()
                     break
                 }
             }
@@ -926,6 +974,7 @@ class WranglerViewModel(app: Application) : AndroidViewModel(app) {
         const val END_SEEN_S = 120L            // ended within this of being seen open = seen
         const val SEEN_SAVE_S = 60L
         const val SYNC_RETRY_MS = 60_000L
+        const val PAIR_WAIT_MS = 120_000L      // typing the turtle's code into Android's dialog
         const val POWER_TEST_MARGIN_MS = 10_000L   // the turtle's restart after its test
         const val SHORE_TRACK_HOURS = 24       // the shore map's trail: a day back from the last fix
     }

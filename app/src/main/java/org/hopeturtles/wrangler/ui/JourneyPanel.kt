@@ -273,6 +273,13 @@ fun JourneySetupDialog(
                         Text("The turtle's clock isn't set, so it can't date a journey. Set it from the GPS tab first.",
                             color = Wrangler.PinkDark, fontSize = 13.sp)
                     }
+                    if (tel.sail?.calibrating == true) {
+                        Text("A sail calibration is running. Starting the journey ends it and hands the sail to the autopilot.",
+                            color = Wrangler.PinkDark, fontSize = 13.sp)
+                    } else if (tel.sail?.calAt == 0L && tel.status?.servoPresent != false) {
+                        Text("The sail has never been calibrated, so the autopilot can't know where it points. " +
+                            "Calibrate it in Diagnostics first.", color = Wrangler.PinkDark, fontSize = 13.sp)
+                    }
                     Spacer(Modifier.height(4.dp))
                     FuchsiaButton(if (embark == Embark.Sending) "Embarking…" else "Embark!", onEmbark,
                         enabled = enabled && embark == null)

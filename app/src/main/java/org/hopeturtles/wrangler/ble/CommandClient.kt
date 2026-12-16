@@ -22,6 +22,7 @@ object Op {
     const val NAV_LUFF_SWEEP = 0x10
     const val SERVO_BENCH_SWEEP = 0x11
     const val SERVO_SET_ANGLE = 0x12          // added 2026-10-05: <B> 0..180 of full travel
+    const val SAIL_CALIBRATE = 0x13           // turtleOS 2.7.3: <B> step (Payloads.CAL_*)
     const val GPS_STAMP = 0x20
     const val GPS_SET_ENABLED = 0x21
     const val TELEMETRY_SET_MODE = 0x22
@@ -41,6 +42,7 @@ object Op {
     const val SECURE_MODE_SET = 0x45          // added 2026-10-08: <B> 0/1; WRONG_STATE 1 = RTC battery fault
     const val BLE_POWER_TEST = 0x47           // turtleOS 2.6.4: <BB> block_s, rounds → OK <H> seconds, then drops the link
     const val BLE_POWER_RESULT = 0x48         // turtleOS 2.6.4: OK <IBBBB> + rows <BHiHHHB>
+    const val BUTTON_PRESS = 0x49             // turtleOS 2.7.4: <B> 1..5 clicks, 0 = hold
 }
 
 /** Why a WiFi join fails most often: the turtle's ESP32-S3 can't do WPA3, Enterprise or 5 GHz. */
@@ -55,7 +57,7 @@ enum class ResultCode(val code: Int, val message: String) {
     BAD_LENGTH(0x11, "The turtle rejected a malformed command."),
     BAD_VALUE(0x12, "That value is out of range."),
     BUSY(0x13, "The turtle is busy with another command. Try again in a moment."),
-    NOT_BONDED(0x14, "Pair with the turtle first: open its Bluetooth screen and enter the 6-digit code it shows."),
+    NOT_BONDED(0x14, "Pair with the turtle first: enter the 6-digit code shown on its screen."),
     WRONG_STATE(0x15, "That isn't possible right now."),
     NO_GPS_FIX(0x20, "The turtle doesn't have a GPS fix yet. Try again in the open."),
     RTC_NOT_SYNCED(0x21, "The turtle's clock isn't set yet."),

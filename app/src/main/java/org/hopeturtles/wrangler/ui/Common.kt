@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,10 +70,12 @@ fun WranglerTopBar(
     subtitle: String? = null,
     onLogo: (() -> Unit)? = null,
     linkDot: LinkDot? = null,
+    onTitle: (() -> Unit)? = null,
 ) {
     // With a [subtitle] (a turtle's section), the section sits beside the
     // logo with the link status, and the turtle's name beside the gear.
-    // [onLogo]: tapping the turtle goes to the Dashboard, or opens the helm there.
+    // [onLogo]: tapping the turtle or the section name opens (or closes) the helm.
+    // [onTitle]: tapping the turtle's name (or its link bullet) opens Diagnostics.
     val titleEnd = subtitle != null
     @Composable
     fun Status() {
@@ -96,34 +100,47 @@ fun WranglerTopBar(
     }
     TopAppBar(
         title = {
+            // The turtle and the section name are one button; the status beside them has its own.
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.height(48.dp).clip(RoundedCornerShape(8.dp))
+                        .then(if (onLogo != null) Modifier.clickable(onClickLabel = "Sections menu", onClick = onLogo)
+                            else Modifier),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                 // The smiling ASCII turtle (resources/turtle-logo.svg), white on
                 // the green bar: solid = connected, faded = not.
                 if (connected != null) Icon(
                     painterResource(R.drawable.turtle_logo),
-                    contentDescription = (if (connected) "Connected" else "Not connected") +
-                        if (onLogo != null) ". Home" else "",
+                    contentDescription = if (connected) "Connected" else "Not connected",
                     tint = if (connected) Color.White else Color.White.copy(alpha = 0.45f),
-                    modifier = Modifier.size(width = 40.dp, height = 23.dp)
-                        .then(if (onLogo != null) Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onLogo) else Modifier),
+                    modifier = Modifier.size(width = 40.dp, height = 23.dp),
                 )
                 if (connected != null) Spacer(Modifier.width(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (titleEnd) {
-                        Text(subtitle!!, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 17.sp,
-                            maxLines = 1)
-                        Spacer(Modifier.width(10.dp))
-                        Status()
-                    } else Text(title, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 18.sp)
+                Text(subtitle ?: title, fontWeight = FontWeight.Bold, color = Color.White,
+                    fontSize = if (titleEnd) 17.sp else 18.sp, maxLines = 1,
+                    modifier = Modifier.padding(end = if (onLogo != null) 6.dp else 0.dp))
+                }
+                if (titleEnd) {
+                    Spacer(Modifier.width(4.dp))
+                    Status()
                 }
             }
         },
         actions = {
             if (titleEnd) {
-                linkDot?.let { LinkBullet(it) }
-                Text(title, color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = if (linkDot == null) 8.dp else 0.dp).widthIn(max = 140.dp))
+                Row(
+                    Modifier.height(48.dp).clip(RoundedCornerShape(8.dp))
+                        .then(if (onTitle != null) Modifier.clickable(onClickLabel = "Open Diagnostics", onClick = onTitle)
+                            else Modifier),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    linkDot?.let { LinkBullet(it) }
+                    Text(title, color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = if (linkDot == null) 8.dp else 0.dp, end = 4.dp)
+                            .widthIn(max = 140.dp))
+                }
             } else Status()
             // Highlighted while Settings is open (it's not a tab, so no tab is).
             IconButton(
@@ -139,22 +156,49 @@ fun WranglerTopBar(
     )
 }
 
-/** The link bullet before the turtle's name: connected, connecting or not. */
-enum class LinkDot { CONNECTED, CONNECTING, OFF }
+/** The link bullet before the turtle's name. [LIVE] = connected with fresh data; [CONNECTED] = linked, but the data is stale. */
+enum class LinkDot { LIVE, CONNECTED, CONNECTING, OFF }
 
-/** Fuchsia when connected (a live bullet), flashing white while connecting, grey when not. */
+/**
+ * Fuchsia with a slow heartbeat while the link is live, flashing fast while
+ * connecting, still when the link is up but nothing fresh has arrived, and
+ * grey when not connected. Only the moving states run an animation.
+ */
 @Composable
 private fun LinkBullet(dot: LinkDot) {
-    val flash by rememberInfiniteTransition(label = "linkDot").animateFloat(
-        initialValue = 1f, targetValue = 0.2f,
-        animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "linkDot",
-    )
-    val (color, desc) = when (dot) {
-        LinkDot.CONNECTED -> Wrangler.Fuchsia to "Connected"
-        LinkDot.CONNECTING -> Color.White.copy(alpha = flash) to "Connecting"
-        LinkDot.OFF -> Color(0xFFB0B7B2) to "Not connected"
+    val desc = when (dot) {
+        LinkDot.LIVE -> "Connected, live"
+        LinkDot.CONNECTED -> "Connected, no recent data"
+        LinkDot.CONNECTING -> "Connecting"
+        LinkDot.OFF -> "Not connected"
     }
-    Box(Modifier.padding(start = 8.dp, end = 6.dp).size(9.dp).background(color, CircleShape)
+    val motion = when (dot) {
+        LinkDot.LIVE -> {
+            // Lub-dub, then a rest.
+            val beat = rememberInfiniteTransition(label = "heartbeat").animateFloat(
+                initialValue = 1f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(keyframes {
+                    durationMillis = 1_800
+                    1f at 0
+                    1.6f at 150
+                    1.05f at 320
+                    1.35f at 470
+                    1f at 750
+                }), label = "heartbeat",
+            )
+            Modifier.graphicsLayer { scaleX = beat.value; scaleY = beat.value }
+        }
+        LinkDot.CONNECTING -> {
+            val flash = rememberInfiniteTransition(label = "linkFlash").animateFloat(
+                initialValue = 1f, targetValue = 0.15f,
+                animationSpec = infiniteRepeatable(tween(220), RepeatMode.Reverse), label = "linkFlash",
+            )
+            Modifier.graphicsLayer { alpha = flash.value }
+        }
+        else -> Modifier
+    }
+    Box(Modifier.padding(start = 8.dp, end = 6.dp).size(9.dp).then(motion)
+        .background(if (dot == LinkDot.OFF) Color(0xFFB0B7B2) else Wrangler.Fuchsia, CircleShape)
         .semantics { contentDescription = desc })
 }
 
@@ -184,7 +228,7 @@ fun WCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 }
 
 /**
- * The green panel at the top of Dashboard and Navigate: the top bar's green,
+ * The green panel at the top of each section: the top bar's green,
  * hanging from the bar edge to edge with rounded bottom corners. White on
  * green; what sits inside it brings its own light frame (map, dial).
  */

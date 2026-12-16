@@ -152,7 +152,16 @@ data class TurtleTelemetry(
     /** `0119`, null on firmware before turtleOS 2.6.0. */
     val journey: JourneyInfo? = null,
     val lastUpdateMs: Long = 0,
-)
+) {
+    /** The true bearing the sail faces (heading + sail angle); null until the
+     *  sail has been calibrated to the bow, as its angle means nothing before. */
+    val sailFacingDeg: Double? get() {
+        val h = nav?.headingDeg ?: return null
+        val a = sail?.sailDeg ?: return null
+        if ((sail.calAt ?: 0L) == 0L || sail.calibrating) return null
+        return (h + a) % 360
+    }
+}
 
 /**
  * One GATT connection to one turtle. Everything goes through [GattQueue]

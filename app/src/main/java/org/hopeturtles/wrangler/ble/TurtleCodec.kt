@@ -61,15 +61,26 @@ data class Targets(val set: LatLon?, val mission: LatLon?, val activeSource: Tar
 
 enum class SweepState { IDLE, NAV_SWEEP, BENCH_SWEEP, UNKNOWN }
 
+/** Guided sail calibration (`cal_state`, turtleOS 2.7.3). */
+enum class CalState { IDLE, CENTRING, CENTRED, ZEROED, SWINGING, CHECKED, UNKNOWN }
+
 /**
  * [servoPosDeg]: last commanded servo position, 0–180 of its full travel
  * (autopilot or the dial); [manualHoldS]: seconds of hand control left.
  * Both null on firmware before 2026-10-05 (6-byte Sail).
+ * [offsetDeg]: config `sail_offset_deg`, already in [sailDeg] (0 = the sail
+ * faces the bow); [calAt]: when that was set, unix s (0 = never, 1 = clock not
+ * set); [calState], [calHoldS]: the guided calibration and the seconds until
+ * it ends by itself. All null on firmware before turtleOS 2.7.3 (9-byte Sail).
  */
 data class Sail(
     val sailDeg: Double?, val windDeg: Double?, val sweep: SweepState, val confidencePct: Int?,
-    val servoPosDeg: Double? = null, val manualHoldS: Int? = null,
-)
+    val servoPosDeg: Double? = null, val manualHoldS: Int? = null, val offsetDeg: Int? = null,
+    val calAt: Long? = null, val calState: CalState? = null, val calHoldS: Int? = null,
+) {
+    /** The turtle is holding the servo for a sail calibration. */
+    val calibrating: Boolean get() = calState != null && calState != CalState.IDLE
+}
 
 data class Power(val voltageMv: Int?, val currentMa: Int?, val socPct: Int?)
 
@@ -228,7 +239,14 @@ object TurtleCodec {
         val sweep = SweepState.entries.getOrElse(x.u8()) { SweepState.UNKNOWN }
         val conf = u8OrNull(x.u8())
         if (b.size < 9) return Sail(sail, wind, sweep, conf)
-        return Sail(sail, wind, sweep, conf, x10u(x.u16()), u8OrNull(x.u8()))
+        val pos = x10u(x.u16())
+        val hold = u8OrNull(x.u8())
+        if (b.size < 18) return Sail(sail, wind, sweep, conf, pos, hold)
+        return Sail(sail, wind, sweep, conf, pos, hold,
+            offsetDeg = x.i16().let { if (it == NA_I16) null else it },
+            calAt = x.int.toLong() and 0xFFFF_FFFFL,
+            calState = CalState.entries.getOrElse(x.u8()) { CalState.UNKNOWN },
+            calHoldS = x.u16())
     }
 
     fun power(b: ByteArray): Power? {

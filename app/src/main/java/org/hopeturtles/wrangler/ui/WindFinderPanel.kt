@@ -284,8 +284,8 @@ private fun Legend(color: Color, label: String, value: String?) {
 
 /**
  * North-up compass circle (the Dashboard dial's ring and ticks). The sail
- * bar is at heading + sail angle, assuming encoder 0° is the sail along the
- * hull, as on the Dashboard; the wind line uses the same frame.
+ * bar is at heading + sail angle (0° = facing the bow, once
+ * calibrated), as on the Dashboard; the wind line uses the same frame.
  */
 @Composable
 private fun WindDial(heading: Double?, phone: Double?, sail: Double?, wind: FoundWind?, modifier: Modifier) {

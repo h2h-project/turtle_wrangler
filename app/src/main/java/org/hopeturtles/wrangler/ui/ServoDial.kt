@@ -68,16 +68,21 @@ private const val ARC_START = 135f
  * ([SERVO_TRAVEL_DEG]°, bottom right) — SERVO_SET_ANGLE, streamed latest-wins by
  * the ViewModel. Values here are the command's 0..180 scale; only the
  * drawing and the labels are in real degrees. Only touches on the arc band
- * are taken, so the page still scrolls elsewhere.
+ * are taken, so the page still scrolls elsewhere. [facingDeg]: the true
+ * bearing the sail faces, or null when the turtle can't know it; [footer]
+ * goes at the foot of the green panel.
  */
 @Composable
-fun ServoDial(sail: Sail?, servoPresent: Boolean?, enabled: Boolean, onSet: (Int) -> Unit) {
+fun ServoDial(
+    sail: Sail?, servoPresent: Boolean?, enabled: Boolean, onSet: (Int) -> Unit,
+    facingDeg: Double? = null, footer: @Composable () -> Unit = {},
+) {
     val haptics = LocalHapticFeedback.current
     var local by remember { mutableStateOf<Int?>(null) }
     var localAt by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
     val sweeping = sail?.sweep == SweepState.NAV_SWEEP || sail?.sweep == SweepState.BENCH_SWEEP
-    val usable = enabled && servoPresent != false && !sweeping
+    val usable = enabled && servoPresent != false && !sweeping && sail?.calibrating != true
     val canTouch by rememberUpdatedState(usable)
     val send by rememberUpdatedState(onSet)
 
@@ -86,8 +91,6 @@ fun ServoDial(sail: Sail?, servoPresent: Boolean?, enabled: Boolean, onSet: (Int
     val shownNow by rememberUpdatedState(shown)
 
     TopPanel {
-        Text("Sail servo", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-            modifier = Modifier.padding(bottom = 8.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Wrangler.Surface)
             .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
         Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
@@ -164,7 +167,8 @@ fun ServoDial(sail: Sail?, servoPresent: Boolean?, enabled: Boolean, onSet: (Int
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(bottom = 2.dp)) {
                 Text(shown?.let { "${(it * SERVO_TRAVEL_DEG / 180).roundToInt()}°" } ?: "—", fontSize = 34.sp,
                     fontWeight = FontWeight.Bold, color = Wrangler.Ink)
-                Muted("of $SERVO_TRAVEL_DEG° travel")
+                Text("Sail servo", color = Wrangler.Ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                facingDeg?.let { Muted("Facing ${Format.heading(it)}") }
             }
         }
         androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
@@ -177,6 +181,7 @@ fun ServoDial(sail: Sail?, servoPresent: Boolean?, enabled: Boolean, onSet: (Int
         Text(when {
             servoPresent == false -> "This turtle has no servo fitted (servo_present is off)."
             sweeping -> "A luff sweep is moving the servo — wait for it to finish."
+            sail?.calibrating == true -> "The sail calibration below is holding the servo."
             !enabled -> "Commands are unavailable on this link."
             (sail?.manualHoldS ?: 0) > 0 -> "Hand control — the autopilot takes the sail back in ${sail!!.manualHoldS} s."
             sail?.servoPosDeg != null -> "The autopilot has the sail. Slide along the arc to take it by hand for 60 s."
@@ -186,6 +191,7 @@ fun ServoDial(sail: Sail?, servoPresent: Boolean?, enabled: Boolean, onSet: (Int
             Text("Sail angle (encoder): ${Format.degrees(it)}", color = Color.White,
                 fontWeight = FontWeight.Medium, fontSize = 14.sp)
         }
+        footer()
     }
 }
 
